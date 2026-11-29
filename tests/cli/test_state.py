@@ -584,16 +584,16 @@ async def test_prefilled_defaults_max_fuel_flow_and_unit_override(
     # Override pre-filled unit with "none"
     buff.text = "1"
     state.dispatch_enter(buff)
-    buff.text = "fuel_tank_capacity"
+    buff.text = "fuel_calorific_value"
     state.dispatch_enter(buff)
     buff.text = ""
     state.dispatch_enter(buff)
     buff.text = ""
     state.dispatch_enter(buff)
-    assert state.prompt == "Step [50]: "
+    assert state.prompt == "Step [0.1]: "
     buff.text = ""
     state.dispatch_enter(buff)
-    assert state.prompt == "Unit [kg]: "
+    assert state.prompt == "Unit [kWh/kg]: "
     buff.text = "none"
     state.dispatch_enter(buff)
     assert app_step(state) == AppStep.COMMENT
@@ -603,9 +603,9 @@ async def test_prefilled_defaults_max_fuel_flow_and_unit_override(
     buff.text = "y"
     state.dispatch_enter(buff)
     assert table.descriptions[1] == EcomaxNumberDescription(
-        name="fuel_tank_capacity",
+        name="fuel_calorific_value",
         offset=0,
-        step=50,
+        step=0.1,
         unit_of_measurement=None,
     )
 
