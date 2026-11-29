@@ -983,3 +983,20 @@ def test_format_value_with_unit() -> None:
     # Zero and negative values
     assert _format_value_with_unit(0, desc_pct) == "0 %"
     assert _format_value_with_unit(-10, desc_celsius) == "-10 °C"
+
+
+def test_table_text_uses_window_height(tmp_path: Path) -> None:
+    """Test the table text fills the window and reaches the last row."""
+    session = Session(url="socket://localhost:8899")
+    table = ParameterTable()
+    table.update(
+        [(i, ParameterValues(value=1, min_value=0, max_value=2)) for i in range(127)]
+    )
+    state = AppState(session, table, tmp_path)
+    state.scroll_offset = 10_000
+
+    lines = _get_table_text(state, height=10)
+    assert state.page_size == 8
+    assert len(lines) == 10  # two header lines and eight data rows
+    assert "119" in lines[2][1]
+    assert "126" in lines[-1][1]

@@ -13,6 +13,7 @@ from pyplumio.cli.session import Session
 from pyplumio.cli.state import (
     COMMENT_PROMPT,
     INDEX_PROMPT,
+    PAGE_SIZE,
     UNIT_ALIASES,
     AppState,
     AppStep,
@@ -840,3 +841,17 @@ async def test_app_state_comment_reedit_and_clear(tmp_path: Path) -> None:
     state.dispatch_enter(buff)
     assert 0 not in table.comments
     assert 0 in table.descriptions
+
+
+def test_max_scroll_offset_uses_page_size(tmp_path: Path) -> None:
+    """Test the maximum scroll offset follows the current page size."""
+    session = Session(url="socket://localhost:8899")
+    table = ParameterTable()
+    table.update(
+        [(i, ParameterValues(value=1, min_value=0, max_value=2)) for i in range(127)]
+    )
+    state = AppState(session, table, tmp_path)
+    assert state.page_size == PAGE_SIZE
+    assert state.max_scroll_offset == 127 - PAGE_SIZE
+    state.page_size = 17
+    assert state.max_scroll_offset == 110

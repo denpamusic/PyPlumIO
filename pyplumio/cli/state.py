@@ -177,6 +177,7 @@ class AppState:
         "application",
         "data",
         "output_dir",
+        "page_size",
         "prompt",
         "scroll_offset",
         "session",
@@ -189,6 +190,7 @@ class AppState:
     application: Application[None] | None
     data: AppData
     output_dir: Path
+    page_size: int
     prompt: str
     scroll_offset: int
     session: Session
@@ -214,6 +216,7 @@ class AppState:
         self.prompt = INDEX_PROMPT
         self.status = ""
         self.scroll_offset = 0
+        self.page_size = PAGE_SIZE
         self.data = AppData()
         self.application = None
 
@@ -445,7 +448,7 @@ class AppState:
     @property
     def max_scroll_offset(self) -> int:
         """Return maximum scroll offset."""
-        return max(0, len(self.table) - PAGE_SIZE)
+        return max(0, len(self.table) - self.page_size)
 
 
 __all__ = (

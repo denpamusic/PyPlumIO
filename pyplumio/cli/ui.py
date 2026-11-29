@@ -54,6 +54,7 @@ TABLE_HEADER: Final = (
     "Index  Name                                  Value       Min         Max\n"
 )
 TABLE_SEPARATOR: Final = f"{'-' * 5}  {'-' * 36}  {'-' * 10}  {'-' * 10}  {'-' * 10}\n"
+HEADER_LINES: Final = 2
 HOTKEY_BAR: Final[StyleAndTextTuples] = [
     ("reverse", "^S"),
     ("", " Save    "),
@@ -128,11 +129,13 @@ def _get_status_text(state: AppState) -> StyleAndTextTuples:
     return [("reverse", "\n".join(line.center(PREVIEW_BOX_WIDTH) for line in lines))]
 
 
-def _get_table_text(state: AppState) -> StyleAndTextTuples:
-    """Return formatted table text."""
+def _get_table_text(state: AppState, height: int = PAGE_SIZE + 2) -> StyleAndTextTuples:
+    """Return formatted table text for the given window height."""
+    page_size = max(1, height - HEADER_LINES)
+    state.page_size = page_size
     lines: StyleAndTextTuples = [("bold", TABLE_HEADER), ("bold", TABLE_SEPARATOR)]
-    offset = min(state.scroll_offset, state.max_scroll_offset)
-    for row in state.table.rows()[offset : offset + PAGE_SIZE]:
+    offset = min(state.scroll_offset, max(0, len(state.table) - page_size))
+    for row in state.table.rows()[offset : offset + page_size]:
         value = _format_value_with_unit(row.value, row.description)
         min_value = _format_value_with_unit(row.min_value, row.description)
         max_value = _format_value_with_unit(row.max_value, row.description)
@@ -434,7 +437,11 @@ def create_app(
                 height=1,
             ),
             Window(height=1),
-            Window(FormattedTextControl(lambda: _get_table_text(state))),
+            Window(
+                FormattedTextControl(
+                    lambda width, height: _get_table_text(state, height)
+                )
+            ),
             Window(height=1),
             Window(
                 FormattedTextControl(lambda: _get_preview_text(state, buffer)),
