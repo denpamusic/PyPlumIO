@@ -79,6 +79,7 @@ PARAMETERS = custom_parameters(
         120: switch("disable_pump_on_thermostat"),
         121: number("thermostat_operation"),
         122: number("max_fuel_flow", step=0.2, unit="kg/h"),
+        123: number("fuel_factor"),
         125: switch("show_advanced_config"),
         # 0 - CT6-P, 1 - CT4-P
         126: number("outdoor_sensor_type"),
