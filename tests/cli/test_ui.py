@@ -572,16 +572,14 @@ def test_app_scrolling(tmp_path: Path) -> None:
     bindings = {b.keys[0]: b.handler for b in app.key_bindings.bindings}  # type: ignore[union-attr]
     mock_event = MagicMock(spec=KeyPressEvent)
 
-    # pagedown & pageup with capping (50 rows, PAGE_SIZE 25 -> max offset 25)
+    # pagedown & pageup with capping (50 rows, fallback page_size 25 -> max offset 25)
     assert state.scroll_offset == 0
-    bindings["pagedown"](mock_event)
-    assert state.scroll_offset == 20
     bindings["pagedown"](mock_event)
     assert state.scroll_offset == 25
     bindings["pagedown"](mock_event)
     assert state.scroll_offset == 25
     bindings["pageup"](mock_event)
-    assert state.scroll_offset == 5
+    assert state.scroll_offset == 0
     bindings["pageup"](mock_event)
     assert state.scroll_offset == 0
 
@@ -602,6 +600,74 @@ def test_app_scrolling(tmp_path: Path) -> None:
     assert empty_state.max_scroll_offset == 0
 
 
+def test_app_scrolling_short_viewport(tmp_path: Path) -> None:
+    """Test scrolling reaches bottom rows on a shorter terminal viewport."""
+    session = Session(url="socket://localhost:8899")
+    table = ParameterTable()
+    table.update(
+        [(i, ParameterValues(value=i, min_value=0, max_value=200)) for i in range(127)]
+    )
+    app, state = create_app(session, table, tmp_path, output=DummyOutput())
+    assert state.table_window is not None
+    state.table_window.render_info = MagicMock(window_height=19)
+    bindings = {b.keys[0]: b.handler for b in app.key_bindings.bindings}  # type: ignore[union-attr]
+    mock_event = MagicMock(spec=KeyPressEvent)
+
+    assert state.page_size == 17
+    assert state.max_scroll_offset == 110
+
+    bindings["pagedown"](mock_event)
+    assert state.scroll_offset == 17
+
+    for _ in range(10):
+        bindings["pagedown"](mock_event)
+
+    assert state.scroll_offset == 110
+
+    lines = _get_table_text(state)
+    data_lines = lines[2:]
+    assert len(data_lines) == 17
+    assert data_lines[0][1].strip().startswith("110  ")
+    assert data_lines[-1][1].strip().startswith("126  ")
+
+
+def test_app_scrolling_tall_viewport_and_resize(tmp_path: Path) -> None:
+    """Test tall viewport rendering and scrolling up after resizing taller."""
+    session = Session(url="socket://localhost:8899")
+    table = ParameterTable()
+    table.update(
+        [(i, ParameterValues(value=i, min_value=0, max_value=200)) for i in range(127)]
+    )
+    app, state = create_app(session, table, tmp_path, output=DummyOutput())
+    assert state.table_window is not None
+    render_info = MagicMock(window_height=42)
+    state.table_window.render_info = render_info
+    bindings = {b.keys[0]: b.handler for b in app.key_bindings.bindings}  # type: ignore[union-attr]
+    mock_event = MagicMock(spec=KeyPressEvent)
+
+    assert state.page_size == 40
+    lines = _get_table_text(state)
+    data_lines = lines[2:]
+    assert len(data_lines) == 40
+    assert data_lines[0][1].strip().startswith("0  ")
+    assert data_lines[-1][1].strip().startswith("39  ")
+
+    # Scroll to bottom on short viewport (offset 110), then resize taller (max 87)
+    render_info.window_height = 19
+    state.scroll_offset = 110
+    render_info.window_height = 42
+    assert state.max_scroll_offset == 87
+
+    resized_lines = _get_table_text(state)[2:]
+    assert len(resized_lines) == 40
+    assert resized_lines[0][1].strip().startswith("87  ")
+    assert resized_lines[-1][1].strip().startswith("126  ")
+
+    # Pressing up once responds immediately from clamped bottom offset 87 -> 86
+    bindings["up"](mock_event)
+    assert state.scroll_offset == 86
+
+
 def test_create_app_returns_tuple() -> None:
     """Test create_app returns a tuple of Application and AppState."""
     session = Session(url="socket://localhost:8899")
@@ -612,6 +678,7 @@ def test_create_app_returns_tuple() -> None:
     assert state.application is app
     assert state.session is session
     assert state.table is table
+    assert state.table_window is not None
 
 
 def test_name_completer(tmp_path: Path) -> None:
@@ -905,14 +972,23 @@ def test_app_layout_header_and_hotkey_bar(tmp_path: Path) -> None:
     session = Session(url="socket://localhost:8899")
     table = ParameterTable()
     app, state = create_app(session, table, tmp_path, output=DummyOutput())
-    children = app.layout.container.content.children  # type: ignore[attr-defined]
+    body = app.layout.container.content  # type: ignore[attr-defined]
+    children = body.children
 
     header_win = children[0]
     assert header_win.height == 1
     assert children[1].height == 1
+    assert state.table_window is not None
+    assert children[2] is state.table_window
+    table_pref = state.table_window.preferred_height(PREVIEW_BOX_WIDTH, 24)
+    assert table_pref.min == 3
+    assert not table_pref.max_specified
+    assert table_pref.weight == 1
+    assert body.preferred_height(PREVIEW_BOX_WIDTH, 24).min >= 13
     assert children[3].height == 1
     assert children[4].height == 4
     assert isinstance(children[5], VSplit)
+    assert children[5].height == 1
     assert children[6].height == 1
 
     status_win = children[7]

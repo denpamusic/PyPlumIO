@@ -23,6 +23,7 @@ from prompt_toolkit.layout.containers import (
     Window,
 )
 from prompt_toolkit.layout.controls import BufferControl, FormattedTextControl
+from prompt_toolkit.layout.dimension import Dimension
 from prompt_toolkit.layout.layout import Layout
 from prompt_toolkit.layout.menus import CompletionsMenu
 from prompt_toolkit.output import Output
@@ -30,7 +31,7 @@ from prompt_toolkit.output import Output
 from pyplumio.cli.model import ParameterTable, Row
 from pyplumio.cli.session import Session
 from pyplumio.cli.state import (
-    PAGE_SIZE,
+    TABLE_HEADER_LINES,
     UNIT_ALIASES,
     UNIT_WORDS,
     UNNAMED,
@@ -47,7 +48,7 @@ from pyplumio.parameters.ecomax import (
     EcomaxSwitchDescription,
 )
 
-SCROLL_SIZE: Final = 20
+MIN_TABLE_ROWS: Final = 1
 PREVIEW_BOX_WIDTH: Final = 80
 ELLIPSIS: Final = "..."
 TABLE_HEADER: Final = (
@@ -132,7 +133,7 @@ def _get_table_text(state: AppState) -> StyleAndTextTuples:
     """Return formatted table text."""
     lines: StyleAndTextTuples = [("bold", TABLE_HEADER), ("bold", TABLE_SEPARATOR)]
     offset = min(state.scroll_offset, state.max_scroll_offset)
-    for row in state.table.rows()[offset : offset + PAGE_SIZE]:
+    for row in state.table.rows()[offset : offset + state.page_size]:
         value = _format_value_with_unit(row.value, row.description)
         min_value = _format_value_with_unit(row.min_value, row.description)
         max_value = _format_value_with_unit(row.max_value, row.description)
@@ -384,17 +385,16 @@ def _create_key_bindings(state: AppState, buffer: Buffer) -> KeyBindings:
 
     def _scroll(delta: int) -> None:
         """Scroll by delta offset."""
-        state.scroll_offset = min(
-            state.max_scroll_offset, max(0, state.scroll_offset + delta)
-        )
+        current = min(state.scroll_offset, state.max_scroll_offset)
+        state.scroll_offset = min(state.max_scroll_offset, max(0, current + delta))
 
     @key_bindings.add("pageup")
     def _pageup(_event: KeyPressEvent) -> None:
-        _scroll(delta=-SCROLL_SIZE)
+        _scroll(delta=-state.page_size)
 
     @key_bindings.add("pagedown")
     def _pagedown(_event: KeyPressEvent) -> None:
-        _scroll(delta=SCROLL_SIZE)
+        _scroll(delta=state.page_size)
 
     @key_bindings.add("up", filter=~has_completions)
     def _up(_event: KeyPressEvent) -> None:
@@ -427,6 +427,11 @@ def create_app(
         complete_while_typing=True,
     )
     key_bindings = _create_key_bindings(state, buffer)
+    table_window = Window(
+        FormattedTextControl(lambda: _get_table_text(state)),
+        height=Dimension(min=TABLE_HEADER_LINES + MIN_TABLE_ROWS),
+    )
+    state.table_window = table_window
     body = HSplit(
         [
             Window(
@@ -434,7 +439,7 @@ def create_app(
                 height=1,
             ),
             Window(height=1),
-            Window(FormattedTextControl(lambda: _get_table_text(state))),
+            table_window,
             Window(height=1),
             Window(
                 FormattedTextControl(lambda: _get_preview_text(state, buffer)),
@@ -447,7 +452,8 @@ def create_app(
                         dont_extend_width=True,
                     ),
                     Window(BufferControl(buffer=buffer)),
-                ]
+                ],
+                height=1,
             ),
             Window(height=1),
             Window(

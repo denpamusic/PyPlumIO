@@ -11,6 +11,7 @@ from typing import Final, Literal, cast
 
 from prompt_toolkit.application import Application
 from prompt_toolkit.buffer import Buffer
+from prompt_toolkit.layout.containers import Window
 
 from pyplumio.cli.codegen import (
     custom_module_path,
@@ -78,6 +79,7 @@ UNIT_ALIASES: Final[dict[str, UnitOfMeasurement | Literal["%"] | None]] = {
 AVAILABLE_UNITS: Final = ", ".join(UNIT_WORDS)
 
 PAGE_SIZE: Final = 25
+TABLE_HEADER_LINES: Final = 2
 INDEX_PROMPT: Final = "Enter parameter index to edit: "
 NAME_PROMPT: Final = "Name: "
 COMMENT_PROMPT: Final = "Comment (leave empty for none): "
@@ -183,6 +185,7 @@ class AppState:
         "status",
         "step",
         "table",
+        "table_window",
         "zip_output",
     )
 
@@ -195,6 +198,7 @@ class AppState:
     status: str
     step: AppStep
     table: ParameterTable
+    table_window: Window | None
     zip_output: bool
 
     def __init__(
@@ -216,6 +220,7 @@ class AppState:
         self.scroll_offset = 0
         self.data = AppData()
         self.application = None
+        self.table_window = None
 
     def reset_app(self, buffer: Buffer, status: str | None = None) -> None:
         """Reset app back to index prompt."""
@@ -443,9 +448,19 @@ class AppState:
         self.status = message
 
     @property
+    def page_size(self) -> int:
+        """Return number of visible table data rows."""
+        if self.table_window is not None and self.table_window.render_info is not None:
+            return max(
+                1, self.table_window.render_info.window_height - TABLE_HEADER_LINES
+            )
+
+        return PAGE_SIZE
+
+    @property
     def max_scroll_offset(self) -> int:
         """Return maximum scroll offset."""
-        return max(0, len(self.table) - PAGE_SIZE)
+        return max(0, len(self.table) - self.page_size)
 
 
 __all__ = (

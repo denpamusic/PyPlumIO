@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from prompt_toolkit.buffer import Buffer
+from prompt_toolkit.layout.containers import Window
 
 from pyplumio.cli.codegen import custom_module_path, zip_archive_path
 from pyplumio.cli.model import ParameterTable
@@ -13,6 +14,7 @@ from pyplumio.cli.session import Session
 from pyplumio.cli.state import (
     COMMENT_PROMPT,
     INDEX_PROMPT,
+    PAGE_SIZE,
     UNIT_ALIASES,
     AppState,
     AppStep,
@@ -840,3 +842,43 @@ async def test_app_state_comment_reedit_and_clear(tmp_path: Path) -> None:
     state.dispatch_enter(buff)
     assert 0 not in table.comments
     assert 0 in table.descriptions
+
+
+def test_app_state_page_size_and_max_scroll_offset(tmp_path: Path) -> None:
+    """Test dynamic page_size calculation and fallback bounds."""
+    session = Session(url="socket://localhost:8899")
+    table = ParameterTable()
+    table.update(
+        [(i, ParameterValues(value=i, min_value=0, max_value=200)) for i in range(127)]
+    )
+    state = AppState(session, table, tmp_path)
+
+    # Fallback when table_window is None
+    assert state.page_size == PAGE_SIZE
+    assert state.max_scroll_offset == 127 - PAGE_SIZE
+
+    # Fallback when table_window.render_info is None
+    state.table_window = Window()
+    assert state.page_size == PAGE_SIZE
+    assert state.max_scroll_offset == 127 - PAGE_SIZE
+
+    # Shorter viewport (19 rows -> 17 data rows)
+    mock_window = MagicMock(spec=Window)
+    mock_window.render_info = MagicMock(window_height=19)
+    state.table_window = mock_window
+    assert state.page_size == 17
+    assert state.max_scroll_offset == 110
+
+    # Taller viewport (42 rows -> 40 data rows)
+    mock_window.render_info = MagicMock(window_height=42)
+    assert state.page_size == 40
+    assert state.max_scroll_offset == 87
+
+    # Minimum clamp to 1 when viewport height <= TABLE_HEADER_LINES
+    mock_window.render_info = MagicMock(window_height=2)
+    assert state.page_size == 1
+    assert state.max_scroll_offset == 126
+
+    mock_window.render_info = MagicMock(window_height=0)
+    assert state.page_size == 1
+    assert state.max_scroll_offset == 126
