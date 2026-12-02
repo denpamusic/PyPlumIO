@@ -37,9 +37,9 @@ class TaskManager:
         await asyncio.gather(*self._tasks, return_exceptions=return_exceptions)
 
     @property
-    def tasks(self) -> set[asyncio.Task]:
+    def tasks(self) -> frozenset[asyncio.Task]:
         """Return the tasks."""
-        return self._tasks
+        return frozenset(self._tasks)
 
 
 __all__ = ("TaskManager",)

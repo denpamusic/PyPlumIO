@@ -170,10 +170,10 @@ async def test_frame_versions_tracker(
     # Test with same frame type after setup done.
     mock_put_nowait.reset_mock()
     sensor_data.data = _frame_version_data(frame_type, 2)
-    with patch.object(EcoMAX, "data", {ATTR_SETUP: True}):
-        ecomax.handle_frame(sensor_data)
-        await ecomax.wait_until_done()
-
+    ecomax._data[ATTR_SETUP] = True
+    ecomax.handle_frame(sensor_data)
+    await ecomax.wait_until_done()
+    ecomax._data.pop(ATTR_SETUP)
     mock_put_nowait.assert_called_once_with(frame_request)
 
     # Test with multiple source frames (sensors from before + regdata).

@@ -85,7 +85,7 @@ class EventManager(TaskManager, Generic[_EventDataT]):
     def __getattr__(self, name: str) -> _EventDataT:
         """Return attributes from the underlying data dictionary."""
         try:
-            return self.data[name]
+            return self._data[name]
         except KeyError as e:
             raise AttributeError from e
 
@@ -112,7 +112,7 @@ class EventManager(TaskManager, Generic[_EventDataT]):
         :type timeout: float, optional
         :raise TimeoutError: when waiting past specified timeout
         """
-        if name not in self.data:
+        if name not in self._data:
             await asyncio.wait_for(self.create_event(name).wait(), timeout=timeout)
 
     async def get(self, name: str, timeout: float | None = None) -> _EventDataT:
@@ -124,11 +124,11 @@ class EventManager(TaskManager, Generic[_EventDataT]):
             become available, defaults to `None`
         :type timeout: float, optional
         :return: An event data
-        :rtype: T
+        :rtype: _EventDataT
         :raise TimeoutError: when waiting past specified timeout
         """
         await self.wait_for(name, timeout=timeout)
-        return self.data[name]
+        return self._data[name]
 
     @overload
     def get_nowait(self, name: str) -> _EventDataT: ...
@@ -148,12 +148,9 @@ class EventManager(TaskManager, Generic[_EventDataT]):
             defaults to `None`
         :type default: _DefaultT, optional
         :return: An event data
-        :rtype: _DataT | _DefaultT, optional
+        :rtype: _EventDataT | _DefaultT, optional
         """
-        try:
-            return self.data[name]
-        except KeyError:
-            return default
+        return self._data.get(name, default)
 
     def subscribe(self, name: str, callback: EventCallback) -> UnsubscribeFunc:
         """Subscribe a callback to the event.
@@ -261,8 +258,8 @@ class EventManager(TaskManager, Generic[_EventDataT]):
 
     def create_event(self, name: str) -> asyncio.Event:
         """Create an event."""
-        if name in self.events:
-            return self.events[name]
+        if event := self._events.get(name, None):
+            return event
 
         event = asyncio.Event()
         self._events[name] = event
@@ -270,13 +267,13 @@ class EventManager(TaskManager, Generic[_EventDataT]):
 
     def set_event(self, name: str) -> None:
         """Set an event."""
-        if name in self.events:
-            self.events[name].set()
+        if event := self._events.get(name, None):
+            event.set()
 
     @property
-    def events(self) -> dict[str, asyncio.Event]:
+    def events(self) -> MappingProxyType[str, asyncio.Event]:
         """Return the events."""
-        return self._events
+        return MappingProxyType(self._events)
 
     @property
     def data(self) -> MappingProxyType[str, _EventDataT]:
