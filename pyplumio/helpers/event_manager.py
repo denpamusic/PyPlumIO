@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable, Coroutine, Generator
+from enum import Enum, auto, unique
 import inspect
 import logging
 from types import MappingProxyType
-from typing import Any, Generic, NewType, TypeAlias, TypeVar, overload
+from typing import Any, Final, Generic, TypeAlias, TypeVar, overload
 
 from pyplumio.helpers.task_manager import TaskManager
 
@@ -59,8 +60,19 @@ def event_listener(name: Any = None, filter: Any = None) -> Any:
 _EventDataT = TypeVar("_EventDataT")
 _DefaultT = TypeVar("_DefaultT")
 
-StopPropagationType = NewType("StopPropagationType", object)
-StopPropagation = StopPropagationType(object())
+
+@unique
+class StopPropagationType(Enum):
+    """Represents a special stop propagation return type."""
+
+    STOP = auto()
+
+    def __repr__(self) -> str:
+        """Return a string representation."""
+        return "StopPropagation"
+
+
+StopPropagation: Final = StopPropagationType.STOP
 
 
 class EventManager(TaskManager, Generic[_EventDataT]):

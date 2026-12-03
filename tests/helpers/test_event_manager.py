@@ -258,6 +258,11 @@ async def test_dispatch_with_callback_error(
     assert "Error in event listener" in caplog.text
 
 
+def test_stop_propagation_repr() -> None:
+    """Test stop propagation representation."""
+    assert repr(StopPropagation) == "StopPropagation"
+
+
 async def test_dispatch_with_stop_propagation(event_manager: EventManager) -> None:
     """Test dispatching an event to callback that stops propagation."""
     callback1 = AsyncMock(return_value=StopPropagation)

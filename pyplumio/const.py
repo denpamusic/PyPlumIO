@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from enum import IntEnum, StrEnum, unique
+from enum import Enum, IntEnum, StrEnum, auto, unique
 from typing import Any, Final, Literal, TypeAlias
 
 # General attributes.
@@ -26,7 +26,15 @@ ATTR_SIZE: Final = "size"
 # Bytes.
 BYTE_UNDEFINED: Final = 0xFF
 
-UNDEFINED: Final = object()
+
+@unique
+class _UndefinedType(Enum):
+    """Represents an undefined type."""
+
+    UNDEFINED = auto()
+
+
+UNDEFINED: Final = _UndefinedType.UNDEFINED
 
 
 @unique
