@@ -12,7 +12,7 @@ from typing import Any, Generic, NewType, TypeAlias, TypeVar, overload
 from pyplumio.helpers.task_manager import TaskManager
 
 EventCallback: TypeAlias = Callable[..., Coroutine[Any, Any, Any]]
-UnsubscribeFunc: TypeAlias = Callable[[], None]
+UnsubscribeCallback: TypeAlias = Callable[[], None]
 _FilterFunc: TypeAlias = Callable[[EventCallback], Any]
 
 _EventCallbackT = TypeVar("_EventCallbackT", bound=EventCallback)
@@ -152,7 +152,7 @@ class EventManager(TaskManager, Generic[_EventDataT]):
         """
         return self._data.get(name, default)
 
-    def subscribe(self, name: str, callback: EventCallback) -> UnsubscribeFunc:
+    def subscribe(self, name: str, callback: EventCallback) -> UnsubscribeCallback:
         """Subscribe a callback to the event.
 
         :param name: Event name or ID
@@ -161,7 +161,7 @@ class EventManager(TaskManager, Generic[_EventDataT]):
             awaited with the event data as an argument.
         :type callback: EventCallback
         :return: A callable that unsubscribes the callback when called.
-        :rtype: UnsubscribeFunc
+        :rtype: UnsubscribeCallback
         """
         callbacks = self._callbacks.setdefault(name, [])
         _LOGGER.debug(
@@ -179,7 +179,7 @@ class EventManager(TaskManager, Generic[_EventDataT]):
 
         return _unsubscribe
 
-    def subscribe_once(self, name: str, callback: EventCallback) -> UnsubscribeFunc:
+    def subscribe_once(self, name: str, callback: EventCallback) -> UnsubscribeCallback:
         """Subscribe a callback to the event once.
 
         Callback will be unsubscribed after single event.
@@ -190,7 +190,7 @@ class EventManager(TaskManager, Generic[_EventDataT]):
             awaited with the event data as an argument.
         :type callback: EventCallback
         :return: A callable that unsubscribes the callback when called.
-        :rtype: UnsubscribeFunc
+        :rtype: UnsubscribeCallback
         """
 
         async def _call_once(value: Any = None) -> Any:
@@ -287,5 +287,5 @@ __all__ = (
     "EventManager",
     "StopPropagation",
     "StopPropagationType",
-    "UnsubscribeFunc",
+    "UnsubscribeCallback",
 )

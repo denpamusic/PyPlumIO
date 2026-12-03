@@ -23,7 +23,7 @@ Subscribing to events
 .. autofunction:: pyplumio.devices.Device.subscribe_once
 
 Both ``subscribe()`` and ``subscribe_once()`` return an unsubscribe callable
-(``UnsubscribeFunc``) that takes no arguments and removes the callback when
+(``UnsubscribeCallback``) that takes no arguments and removes the callback when
 called (including canceling a ``subscribe_once()`` subscription before it
 fires):
 
