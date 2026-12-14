@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any, cast
+from typing import Any
 
 from pyplumio.const import (
     ATTR_COUNT,
@@ -20,7 +20,7 @@ from pyplumio.const import (
 )
 from pyplumio.exceptions import FrameDataError
 from pyplumio.frames import Request, expects_response, frame_handler, responses
-from pyplumio.structures.schedules import SCHEDULES
+from pyplumio.structures.schedules import SCHEDULES, Schedule
 from pyplumio.utils import join_bits
 
 
@@ -210,12 +210,14 @@ class SetScheduleRequest(Request):
             message += schedule_type.to_bytes(length=1, byteorder="little")
             message += int(data[ATTR_SWITCH]).to_bytes(length=1, byteorder="little")
             message += int(data[ATTR_PARAMETER]).to_bytes(length=1, byteorder="little")
-            schedule = cast(list[list[bool]], data[ATTR_SCHEDULE])
+            schedule: Schedule = data[ATTR_SCHEDULE]
         except (KeyError, ValueError) as e:
             raise FrameDataError from e
 
         return bytes(message) + bytes(
-            join_bits(day[i : i + 8]) for day in schedule for i in range(0, len(day), 8)
+            join_bits(list(day.schedule.values())[i : i + 8])
+            for day in schedule
+            for i in range(0, len(day), 8)
         )
 
 
