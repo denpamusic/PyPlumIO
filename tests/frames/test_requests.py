@@ -4,6 +4,7 @@ import pytest
 from tests.conftest import load_json_parameters
 
 from pyplumio.const import DeviceType
+from pyplumio.devices.ecomax import EcoMAX
 from pyplumio.exceptions import FrameDataError
 from pyplumio.frames import Request, Response, requests, responses
 from pyplumio.structures.network_info import (
@@ -11,6 +12,7 @@ from pyplumio.structures.network_info import (
     EthernetParameters,
     NetworkInfo,
 )
+from pyplumio.structures.schedules import Schedule, ScheduleDay
 
 
 def test_request_class_response_property() -> None:
@@ -164,8 +166,20 @@ def test_set_mixer_parameter_without_data() -> None:
     ("message", "data"),
     load_json_parameters("requests/set_schedule.json"),
 )
-def test_set_schedule(message, data) -> None:
+def test_set_schedule(message, data, ecomax: EcoMAX) -> None:
     """Test a set schedule request bytes."""
+    raw: list[list[bool]] = data["schedule"]
+    data["schedule"] = Schedule(
+        name=data["type"],
+        device=ecomax,
+        monday=ScheduleDay.from_iterable(raw[1]),
+        tuesday=ScheduleDay.from_iterable(raw[2]),
+        wednesday=ScheduleDay.from_iterable(raw[3]),
+        thursday=ScheduleDay.from_iterable(raw[4]),
+        friday=ScheduleDay.from_iterable(raw[5]),
+        saturday=ScheduleDay.from_iterable(raw[6]),
+        sunday=ScheduleDay.from_iterable(raw[0]),
+    )
     request = requests.SetScheduleRequest(data=data)
     assert request.message == message
     assert not hasattr(request, "response")
