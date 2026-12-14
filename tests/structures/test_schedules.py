@@ -182,6 +182,12 @@ class TestScheduleDay:
         assert len(schedule_day) == 47
         assert MIDNIGHT not in schedule_day
 
+    def test_states(self, schedule_day: ScheduleDay) -> None:
+        """Test states."""
+        assert isinstance(schedule_day.states, list)
+        assert schedule_day.states == [False for _ in range(48)]
+        assert len(schedule_day.states) == 48
+
 
 @pytest.fixture(name="schedule")
 def fixture_schedule(schedule_day: ScheduleDay, ecomax: EcoMAX) -> Schedule:

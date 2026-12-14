@@ -215,7 +215,7 @@ class SetScheduleRequest(Request):
             raise FrameDataError from e
 
         return bytes(message) + bytes(
-            join_bits(list(day.schedule.values())[i : i + 8])
+            join_bits(day.states[i : i + 8])
             for day in schedule
             for i in range(0, len(day), 8)
         )

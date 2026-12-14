@@ -260,10 +260,15 @@ class ScheduleDay(MutableMapping):
         """Return the schedule."""
         return self._schedule
 
+    @property
+    def states(self) -> list[bool]:
+        """Return the states."""
+        return list(self._schedule.values())
+
     @classmethod
-    def from_iterable(cls: type[ScheduleDay], intervals: Iterable[bool]) -> ScheduleDay:
+    def from_iterable(cls: type[ScheduleDay], states: Iterable[bool]) -> ScheduleDay:
         """Make schedule day from iterable."""
-        return cls({get_time(index): state for index, state in enumerate(intervals)})
+        return cls({get_time(index): state for index, state in enumerate(states)})
 
 
 @dataclass(slots=True)
