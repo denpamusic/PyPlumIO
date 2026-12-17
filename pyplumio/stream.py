@@ -13,6 +13,7 @@ from pyplumio.exceptions import ChecksumError, ReadError, UnknownDeviceError
 from pyplumio.frames import (
     BCC_INDEX,
     DELIMITER_SIZE,
+    FRAME_END,
     FRAME_START,
     FRAME_TYPE_SIZE,
     HEADER_SIZE,
@@ -203,6 +204,10 @@ class FrameReader:
             )
 
         frame_bytes = await self._reader.peek(frame_length)
+        if frame_bytes[-1] != FRAME_END:
+            await self._reader.consume(1)
+            raise ReadError("Incorrect frame end delimiter")
+
         checksum = bcc(frame_bytes[:BCC_INDEX])
         if checksum != frame_bytes[BCC_INDEX]:
             await self._reader.consume(HEADER_SIZE)
