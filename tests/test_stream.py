@@ -522,3 +522,15 @@ class TestFrameReader:
             await frame_reader.read()
 
         mock_read.assert_awaited_once_with(MAX_FRAME_LENGTH)
+
+    async def test_invalid_frame_end_followed_by_valid_frame(self) -> None:
+        """Reject a wrong end delimiter and read the following valid frame."""
+        reader = asyncio.StreamReader()
+        frame = bytes.fromhex("680c000056300531ff00c916")
+        reader.feed_data(frame[:-1] + b"\x00" + frame)
+        frame_reader = FrameReader(reader)
+
+        with pytest.raises(ReadError, match="Incorrect frame end delimiter"):
+            await frame_reader.read()
+
+        assert isinstance(await frame_reader.read(), EcomaxParametersRequest)
