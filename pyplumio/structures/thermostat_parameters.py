@@ -49,9 +49,13 @@ class ThermostatParametersStructure(StructureDecoder):
     def decode(self, message: bytes, data: dict[str, Any], offset: int = 0) -> None:
         """Decode bytes and return message data and offset."""
         device = self.frame.handler
-        if not device or not (
-            thermostats := device.get_nowait(ATTR_THERMOSTATS_AVAILABLE, None)
-        ):
+        thermostats = (
+            device.get_nowait(ATTR_THERMOSTATS_AVAILABLE, None) if device else None
+        )
+        if thermostats is None:
+            return
+
+        if not thermostats:
             data[ATTR_THERMOSTAT_PARAMETERS] = None
             return
 

@@ -11,7 +11,7 @@ from datetime import datetime
 import logging
 from typing import Any, Final, Literal, TypeAlias
 
-from pyplumio.const import ATTR_CONNECTED, ATTR_SETUP, DeviceType
+from pyplumio.const import ATTR_CONNECTED, DeviceType
 from pyplumio.devices import PhysicalDevice
 from pyplumio.exceptions import ProtocolError
 from pyplumio.frames import Frame
@@ -241,8 +241,6 @@ class AsyncProtocol(Protocol, EventManager[PhysicalDevice]):
         self.statistics.connected_since = datetime.now()
         for device in self.data.values():
             device.dispatch_nowait(ATTR_CONNECTED, True)
-            if device.get_nowait(ATTR_SETUP) is False:
-                device.dispatch_nowait(ATTR_SETUP, True)
 
     def _mark_disconnected(self) -> None:
         """Mark connection as disconnected."""
@@ -314,7 +312,6 @@ class AsyncProtocol(Protocol, EventManager[PhysicalDevice]):
             device_type, write_queue=self._write_queue, network_info=self._network_info
         )
         device.dispatch_nowait(ATTR_CONNECTED, True)
-        device.dispatch_nowait(ATTR_SETUP, True)
         await self.dispatch(name, device)
         self.statistics.update_devices(device)
         return device
