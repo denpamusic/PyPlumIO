@@ -3,11 +3,11 @@
 import asyncio
 from datetime import datetime
 import logging
-from unittest.mock import AsyncMock, Mock, call, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
 
-from pyplumio.const import ATTR_CONNECTED, ATTR_SETUP, DeviceType
+from pyplumio.const import ATTR_CONNECTED, DeviceType
 from pyplumio.devices import PhysicalDevice
 from pyplumio.exceptions import ProtocolError
 from pyplumio.frames import Request, Response
@@ -114,7 +114,6 @@ class TestAsyncProtocol:
         )
 
         # Test devices were notified.
-        mock_physical_device.get_nowait.assert_called_once_with(ATTR_SETUP)
         mock_physical_device.dispatch_nowait.assert_called_once_with(
             ATTR_CONNECTED, True
         )
@@ -125,23 +124,15 @@ class TestAsyncProtocol:
         mock_reset_transfer_statistics.assert_called_once()
         assert protocol.statistics.connected_since == datetime.now()
 
-    @pytest.mark.parametrize(
-        ("setup_state", "expected_calls"),
-        [
-            (False, [call(ATTR_CONNECTED, True), call(ATTR_SETUP, True)]),
-            (True, [call(ATTR_CONNECTED, True)]),
-            (None, [call(ATTR_CONNECTED, True)]),
-        ],
-    )
-    async def test_mark_connected(self, setup_state, expected_calls) -> None:
+    async def test_mark_connected(self) -> None:
         """Test marking existing devices as connected."""
         protocol = AsyncProtocol()
         mock_physical_device = Mock(spec=PhysicalDevice)
-        mock_physical_device.get_nowait.return_value = setup_state
         await protocol.dispatch("physical_device", mock_physical_device)
         protocol._mark_connected()
-        mock_physical_device.get_nowait.assert_called_once_with(ATTR_SETUP)
-        assert mock_physical_device.dispatch_nowait.call_args_list == expected_calls
+        mock_physical_device.dispatch_nowait.assert_called_once_with(
+            ATTR_CONNECTED, True
+        )
 
     @patch("asyncio.Event.is_set", return_value=True)
     @patch("asyncio.Event.clear")
@@ -246,10 +237,7 @@ class TestAsyncProtocol:
 
         # Test read and device creation.
         assert mock_read.await_count == 5
-        assert mock_dispatch_nowait.call_count == 2
-        mock_dispatch_nowait.assert_has_calls(
-            [call(ATTR_CONNECTED, True), call(ATTR_SETUP, True)]
-        )
+        mock_dispatch_nowait.assert_called_once_with(ATTR_CONNECTED, True)
 
         # Test log messages.
         assert "Can't process received frame" in caplog.text

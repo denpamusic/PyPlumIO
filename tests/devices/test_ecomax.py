@@ -35,6 +35,7 @@ from pyplumio.devices.ecomax import (
     ATTR_FUEL_BURNED,
     ATTR_MIXERS,
     ATTR_THERMOSTATS,
+    REQUIRED_KEYS,
     DataKey,
     EcoMAX,
 )
@@ -117,6 +118,20 @@ from tests.conftest import (
 )
 
 
+async def _yield_to_event_loop() -> None:
+    """Yield control back to the event loop exactly once.
+
+    Lets every callback already ready to run execute before resuming,
+    giving any task cancellation or state change scheduled during that
+    turn a chance to be delivered. Unlike asyncio.sleep(), this is
+    not neutralized by the skip_asyncio_sleep autouse fixture.
+    """
+    loop = asyncio.get_running_loop()
+    future: asyncio.Future[None] = loop.create_future()
+    loop.call_soon(future.set_result, None)
+    await future
+
+
 @patch("asyncio.Queue.put_nowait")
 @patch("pyplumio.devices.PhysicalDevice.handle_frame")
 @patch("pyplumio.frames.Request.create_response", return_value=Mock(spec=Response))
@@ -170,10 +185,10 @@ async def test_frame_versions_tracker(
     # Test with same frame type after setup done.
     mock_put_nowait.reset_mock()
     sensor_data.data = _frame_version_data(frame_type, 2)
-    ecomax._data[ATTR_SETUP] = True
+    ecomax._setup_keys.clear()
     ecomax.handle_frame(sensor_data)
     await ecomax.wait_until_done()
-    ecomax._data.pop(ATTR_SETUP)
+    ecomax._setup_keys.extend(REQUIRED_KEYS)
     mock_put_nowait.assert_called_once_with(frame_request)
 
     # Test with multiple source frames (sensors from before + regdata).
@@ -281,19 +296,17 @@ async def test_ecomax_setup(mock_wait_for, mock_request, ecomax: EcoMAX) -> None
         nonlocal in_flight, max_in_flight
         in_flight += 1
         max_in_flight = max(max_in_flight, in_flight)
-        loop = asyncio.get_running_loop()
-        future: asyncio.Future[None] = loop.create_future()
-        loop.call_soon(future.set_result, None)
-        await future
+        await _yield_to_event_loop()
         in_flight -= 1
 
     mock_request.side_effect = _sequential_request
-    ecomax.dispatch_nowait(ATTR_SETUP, True)
+    await ecomax.dispatch(ATTR_CONNECTED, True)
     await ecomax.wait_until_done()
     assert ecomax.get_nowait(ATTR_SETUP) is True
     assert ATTR_FRAME_ERRORS not in ecomax.data
     assert max_in_flight == 1
     assert mock_request.await_args_list == [
+        call(ATTR_PRODUCT, FrameType.REQUEST_UID),
         call(ATTR_REGDATA_SCHEMA, FrameType.REQUEST_REGULATOR_DATA_SCHEMA),
         call(ATTR_ECOMAX_PARAMETERS, FrameType.REQUEST_ECOMAX_PARAMETERS),
         call(
@@ -310,11 +323,14 @@ async def test_ecomax_setup(mock_wait_for, mock_request, ecomax: EcoMAX) -> None
     mock_request.reset_mock()
     await ecomax.dispatch(ATTR_MIXERS_CONNECTED, 1)
     await ecomax.dispatch(ATTR_THERMOSTATS_CONNECTED, 1)
-    ecomax.dispatch_nowait(ATTR_SETUP, True)
+    ecomax._setup_keys.extend(REQUIRED_KEYS)
+    await ecomax.dispatch(ATTR_CONNECTED, False)
+    await ecomax.dispatch(ATTR_CONNECTED, True)
     await ecomax.wait_until_done()
     assert ecomax.get_nowait(ATTR_SETUP) is True
     assert max_in_flight == 1
     assert mock_request.await_args_list == [
+        call(ATTR_PRODUCT, FrameType.REQUEST_UID),
         call(ATTR_REGDATA_SCHEMA, FrameType.REQUEST_REGULATOR_DATA_SCHEMA),
         call(ATTR_ECOMAX_PARAMETERS, FrameType.REQUEST_ECOMAX_PARAMETERS),
         call(
@@ -328,7 +344,8 @@ async def test_ecomax_setup(mock_wait_for, mock_request, ecomax: EcoMAX) -> None
         call(ATTR_PASSWORD, FrameType.REQUEST_PASSWORD),
     ]
 
-    # Test skipping mixer/thermostat parameters when already in data.
+    # Test that setup keys with prerequisites are requested once the
+    # prerequisite is met, even when the data is already present.
     await ecomax.dispatch(ATTR_MIXER_PARAMETERS, {0: {}})
     await ecomax.dispatch(ATTR_THERMOSTAT_PARAMETERS, {0: {}})
     assert (
@@ -339,7 +356,7 @@ async def test_ecomax_setup(mock_wait_for, mock_request, ecomax: EcoMAX) -> None
                 ATTR_MIXERS_CONNECTED,
             )
         )
-        is False
+        is True
     )
     assert (
         ecomax._should_request_setup_key(
@@ -349,7 +366,7 @@ async def test_ecomax_setup(mock_wait_for, mock_request, ecomax: EcoMAX) -> None
                 ATTR_THERMOSTATS_CONNECTED,
             )
         )
-        is False
+        is True
     )
 
 
@@ -359,7 +376,7 @@ async def test_ecomax_setup_failed(
     mock_wait_for, mock_request, ecomax: EcoMAX, caplog
 ) -> None:
     """Test setting up an ecoMAX entry with failure due to timeout."""
-    ecomax.dispatch_nowait(ATTR_SETUP, True)
+    await ecomax.dispatch(ATTR_CONNECTED, True)
     await ecomax.wait_until_done()
     assert ecomax.get_nowait(ATTR_SETUP) is False
     assert "Could not setup device entry" in caplog.text
@@ -377,11 +394,12 @@ async def test_ecomax_setup_errors(mock_wait_for, mock_request, ecomax: EcoMAX) 
             raise RequestError("test", frame_type)
 
     mock_request.side_effect = _request_with_error
-    ecomax.dispatch_nowait(ATTR_SETUP, True)
+    await ecomax.dispatch(ATTR_CONNECTED, True)
     await ecomax.wait_until_done()
     assert ecomax.get_nowait(ATTR_FRAME_ERRORS, []) == [FrameType.REQUEST_ALERTS]
     assert ecomax.get_nowait(ATTR_SETUP) is True
     assert mock_request.await_args_list == [
+        call(ATTR_PRODUCT, FrameType.REQUEST_UID),
         call(ATTR_REGDATA_SCHEMA, FrameType.REQUEST_REGULATOR_DATA_SCHEMA),
         call(ATTR_ECOMAX_PARAMETERS, FrameType.REQUEST_ECOMAX_PARAMETERS),
         call(
@@ -399,11 +417,14 @@ async def test_ecomax_setup_errors(mock_wait_for, mock_request, ecomax: EcoMAX) 
         is False
     )
 
-    # Re-running setup skips frame types already present in ATTR_FRAME_ERRORS.
+    # Re-running setup after reconnect skips frame types with errors.
     mock_request.reset_mock()
-    ecomax.dispatch_nowait(ATTR_SETUP, True)
+    ecomax._setup_keys.extend(REQUIRED_KEYS)
+    await ecomax.dispatch(ATTR_CONNECTED, False)
+    await ecomax.dispatch(ATTR_CONNECTED, True)
     await ecomax.wait_until_done()
     assert mock_request.await_args_list == [
+        call(ATTR_PRODUCT, FrameType.REQUEST_UID),
         call(ATTR_REGDATA_SCHEMA, FrameType.REQUEST_REGULATOR_DATA_SCHEMA),
         call(ATTR_ECOMAX_PARAMETERS, FrameType.REQUEST_ECOMAX_PARAMETERS),
         call(
@@ -422,46 +443,49 @@ async def test_ecomax_setup_disconnected(
     mock_wait_for, mock_request, ecomax: EcoMAX
 ) -> None:
     """Test aborting ecoMAX setup when disconnected."""
-    # Disconnected before starting requests.
-    await ecomax.dispatch(ATTR_CONNECTED, False)
-    ecomax.dispatch_nowait(ATTR_SETUP, True)
+    # Disconnected before the setup task starts requesting.
+    ecomax.dispatch_nowait(ATTR_CONNECTED, True)
+    ecomax.dispatch_nowait(ATTR_CONNECTED, False)
     await ecomax.wait_until_done()
     mock_request.assert_not_awaited()
-    assert ecomax.get_nowait(ATTR_SETUP) is False
     assert ATTR_FRAME_ERRORS not in ecomax.data
 
-    # Disconnected mid-request when RequestError is raised.
+    # Disconnected mid-request; cancellation arrives at the suspension point
+    # before RequestError is raised, so the key is never popped.
     async def _disconnect_and_fail(key: str, frame_type: FrameType) -> None:
-        """Mark device disconnected and raise RequestError."""
+        """Mark device disconnected and suspend before failing."""
         await ecomax.dispatch(ATTR_CONNECTED, False)
+        await _yield_to_event_loop()
         raise RequestError("test", frame_type)
 
-    await ecomax.dispatch(ATTR_CONNECTED, True)
     mock_request.side_effect = _disconnect_and_fail
-    ecomax.dispatch_nowait(ATTR_SETUP, True)
+    await ecomax.dispatch(ATTR_CONNECTED, True)
     await ecomax.wait_until_done()
-    mock_request.assert_awaited_once_with(
-        ATTR_REGDATA_SCHEMA, FrameType.REQUEST_REGULATOR_DATA_SCHEMA
-    )
-    assert ecomax.get_nowait(ATTR_SETUP) is False
+    mock_request.assert_awaited_once_with(ATTR_PRODUCT, FrameType.REQUEST_UID)
+    assert ecomax._setup_keys[0].key == ATTR_PRODUCT
     assert ATTR_FRAME_ERRORS not in ecomax.data
 
-    # Disconnected between successful first request and second request.
+    # Disconnected after the first successful request and before the second
+    # request completes.
     async def _succeed_then_disconnect(key: str, frame_type: FrameType) -> None:
-        """Store first key and mark device disconnected before next iteration."""
-        await ecomax.dispatch(key, [])
+        """Succeed the first request, then disconnect before the next completes."""
+        if key == ATTR_PRODUCT:
+            await ecomax.dispatch(key, [])
+            return
+
         await ecomax.dispatch(ATTR_CONNECTED, False)
+        await _yield_to_event_loop()
 
     mock_request.reset_mock()
-    await ecomax.dispatch(ATTR_CONNECTED, True)
     mock_request.side_effect = _succeed_then_disconnect
-    ecomax.dispatch_nowait(ATTR_SETUP, True)
+    await ecomax.dispatch(ATTR_CONNECTED, True)
     await ecomax.wait_until_done()
-    mock_request.assert_awaited_once_with(
-        ATTR_REGDATA_SCHEMA, FrameType.REQUEST_REGULATOR_DATA_SCHEMA
-    )
-    assert ATTR_REGDATA_SCHEMA in ecomax.data
-    assert ecomax.get_nowait(ATTR_SETUP) is False
+    assert mock_request.await_args_list == [
+        call(ATTR_PRODUCT, FrameType.REQUEST_UID),
+        call(ATTR_REGDATA_SCHEMA, FrameType.REQUEST_REGULATOR_DATA_SCHEMA),
+    ]
+    assert ATTR_PRODUCT in ecomax.data
+    assert ecomax._setup_keys[0].key == ATTR_REGDATA_SCHEMA
     assert ATTR_FRAME_ERRORS not in ecomax.data
 
 
@@ -469,7 +493,6 @@ async def test_ecomax_reconnect_resumes_setup() -> None:
     """Test reconnecting after mid-setup disconnect resumes remaining keys."""
     protocol = AsyncProtocol()
     ecomax = EcoMAX(protocol._write_queue, NetworkInfo())
-    await ecomax.dispatch(ATTR_CONNECTED, True)
     await ecomax.dispatch(ATTR_SENSORS, {ATTR_STATE: DeviceState.WORKING})
     await ecomax.dispatch(
         ATTR_PRODUCT,
@@ -489,16 +512,16 @@ async def test_ecomax_reconnect_resumes_setup() -> None:
     protocol._write_queue.put_nowait(AlertsRequest(recipient=DeviceType.ECOMAX))
 
     calls: list[tuple[str, FrameType]] = []
+    disconnected = False
 
     async def _request_with_disconnect(key: str, frame_type: FrameType) -> None:
         """Simulate disconnect during second request and succeed on reconnect."""
+        nonlocal disconnected
         calls.append((key, frame_type))
-        if len(calls) == 2 and ecomax.get_nowait(ATTR_SETUP) is None:
+        if len(calls) == 2 and not disconnected:
+            disconnected = True
             await protocol.connection_lost()
-            loop = asyncio.get_running_loop()
-            future: asyncio.Future[None] = loop.create_future()
-            loop.call_soon(future.set_result, None)
-            await future
+            await _yield_to_event_loop()
             raise RequestError("disconnected", frame_type)
 
         await ecomax.dispatch(key, [])
@@ -507,16 +530,19 @@ async def test_ecomax_reconnect_resumes_setup() -> None:
         patch.object(EcoMAX, "request", side_effect=_request_with_disconnect),
         patch.object(AsyncProtocol, "frame_handler", new_callable=AsyncMock),
     ):
-        ecomax.dispatch_nowait(ATTR_SETUP, True)
+        await ecomax.dispatch(ATTR_CONNECTED, True)
         await ecomax.wait_until_done()
 
-        assert ecomax.get_nowait(ATTR_SETUP) is False
         assert ecomax.get_nowait(ATTR_CONNECTED) is False
         assert ATTR_FRAME_ERRORS not in ecomax.data
         assert protocol._write_queue.empty()
+        assert ecomax.get_nowait(ATTR_SETUP) is None
         assert calls == [
-            (ATTR_REGDATA_SCHEMA, FrameType.REQUEST_REGULATOR_DATA_SCHEMA),
-            (ATTR_ECOMAX_PARAMETERS, FrameType.REQUEST_ECOMAX_PARAMETERS),
+            (ATTR_PRODUCT, FrameType.REQUEST_UID),
+            (
+                ATTR_REGDATA_SCHEMA,
+                FrameType.REQUEST_REGULATOR_DATA_SCHEMA,
+            ),
         ]
 
         calls.clear()
@@ -531,6 +557,10 @@ async def test_ecomax_reconnect_resumes_setup() -> None:
     assert ecomax.get_nowait(ATTR_SETUP) is True
     assert ATTR_FRAME_ERRORS not in ecomax.data
     assert calls == [
+        (
+            ATTR_REGDATA_SCHEMA,
+            FrameType.REQUEST_REGULATOR_DATA_SCHEMA,
+        ),
         (ATTR_ECOMAX_PARAMETERS, FrameType.REQUEST_ECOMAX_PARAMETERS),
         (
             ATTR_ECOMAX_SERVICE_PARAMETERS,
@@ -802,10 +832,7 @@ async def test_ecomax_parameters_concurrent_burst_precedence(
 
         async def _record(value: Any) -> None:
             """Yield to the event loop and record the dispatched value."""
-            loop = asyncio.get_running_loop()
-            future: asyncio.Future[None] = loop.create_future()
-            loop.call_soon(future.set_result, None)
-            await future
+            await _yield_to_event_loop()
             events.append(value)
 
         return _record
@@ -895,10 +922,7 @@ async def test_ecomax_parameters_concurrent_burst_before_product_info(
             fresh_ecomax.handle_frame(ecomax_parameters)
             fresh_ecomax.handle_frame(ecomax_service_parameters)
 
-        loop = asyncio.get_running_loop()
-        future: asyncio.Future[None] = loop.create_future()
-        loop.call_soon(future.set_result, None)
-        await future
+        await _yield_to_event_loop()
 
         await fresh_ecomax.dispatch(ATTR_PRODUCT, product_info)
         await fresh_ecomax.wait_until_done()
@@ -1173,6 +1197,20 @@ async def test_thermostat_parameters_event_listener_without_thermostats(
     ecomax.handle_frame(thermostat_parameters)
     await ecomax.wait_until_done()
     assert ecomax.get_nowait(ATTR_THERMOSTAT_PARAMETERS, UNDEFINED) is False
+
+
+@class_from_json(
+    ThermostatParametersResponse,
+    "responses/thermostat_parameters.json",
+    arguments=("message",),
+)
+async def test_thermostat_parameters_event_listener_before_sensors(
+    ecomax: EcoMAX, thermostat_parameters: ThermostatParametersResponse
+) -> None:
+    """Test ignoring thermostat parameters received before sensors."""
+    ecomax.handle_frame(thermostat_parameters)
+    await ecomax.wait_until_done()
+    assert ATTR_THERMOSTAT_PARAMETERS not in ecomax.data
 
 
 @class_from_json(

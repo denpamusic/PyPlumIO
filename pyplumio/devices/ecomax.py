@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+from collections import deque
 from collections.abc import Coroutine, Generator, Iterable
 import logging
 import time
 from typing import Any, Final, NamedTuple
 
 from pyplumio.const import (
-    ATTR_CONNECTED,
     ATTR_FRAME_ERRORS,
     ATTR_PASSWORD,
     ATTR_SENSORS,
@@ -158,8 +158,6 @@ REQUIRED_KEYS: tuple[DataKey, ...] = (
     DataKey(ATTR_PASSWORD, FrameType.REQUEST_PASSWORD),
 )
 
-REQUIRED_TYPES = [data_key.provided_by for data_key in REQUIRED_KEYS]
-
 WAIT_FOR_SETUP_SECONDS: Final = 60.0
 
 
@@ -167,10 +165,12 @@ WAIT_FOR_SETUP_SECONDS: Final = 60.0
 class EcoMAX(PhysicalDevice):
     """Represents an ecoMAX controller."""
 
-    __slots__ = ("_fuel_meter", "_parameters_lock")
+    __slots__ = ("_fuel_meter", "_parameters_lock", "_setup_keys", "_setup_task")
 
     _fuel_meter: _FuelMeter
     _parameters_lock: asyncio.Lock
+    _setup_keys: deque[DataKey]
+    _setup_task: asyncio.Task | None
 
     def __init__(
         self, write_queue: asyncio.Queue[Frame], network_info: NetworkInfo
@@ -179,6 +179,8 @@ class EcoMAX(PhysicalDevice):
         super().__init__(write_queue, network_info)
         self._fuel_meter = _FuelMeter()
         self._parameters_lock = asyncio.Lock()
+        self._setup_keys = deque(REQUIRED_KEYS)
+        self._setup_task = None
 
     def reset_fuel_meter(self) -> None:
         """Reset the fuel meter baseline."""
@@ -228,8 +230,7 @@ class EcoMAX(PhysicalDevice):
         self, frame_type: FrameType | int, version: int
     ) -> None:
         """Request frame version from the device."""
-        setup_done = self.get_nowait(ATTR_SETUP, False)
-        if setup_done or frame_type not in REQUIRED_TYPES:
+        if not any(key.provided_by == frame_type for key in self._setup_keys):
             await super()._request_frame_version(frame_type, version)
 
     async def _set_ecomax_state(self, state: State) -> bool:
@@ -267,9 +268,7 @@ class EcoMAX(PhysicalDevice):
 
     def _should_request_setup_key(self, data_key: DataKey) -> bool:
         """Return True if the setup data key needs to be requested."""
-        if data_key.key in self.data or not self.supports_frame_type(
-            data_key.provided_by
-        ):
+        if not self.supports_frame_type(data_key.provided_by):
             return False
 
         if data_key.prerequisite is not None:
@@ -277,41 +276,49 @@ class EcoMAX(PhysicalDevice):
 
         return True
 
-    @event_listener
-    async def on_event_setup(self, setup: bool) -> bool:
+    async def _setup(self) -> None:
         """Request frames required to set up an ecoMAX entry."""
         _LOGGER.debug("Setting up device entry")
-
         try:
             await self.wait_for(ATTR_SENSORS, timeout=WAIT_FOR_SETUP_SECONDS)
+            while self._setup_keys:
+                data_key = self._setup_keys[0]
+                if self._should_request_setup_key(data_key):
+                    try:
+                        await self.request(data_key.key, data_key.provided_by)
+                    except RequestError as request_error:
+                        await self.dispatch(
+                            ATTR_FRAME_ERRORS,
+                            [
+                                *self.get_nowait(ATTR_FRAME_ERRORS, ()),
+                                request_error.frame_type,
+                            ],
+                        )
+
+                self._setup_keys.popleft()
+
+            _LOGGER.debug("Device entry setup done")
+            await self.dispatch(ATTR_SETUP, True)
         except TimeoutError:
             _LOGGER.error(
                 "Could not setup device entry; no response from device for %u seconds",
                 WAIT_FOR_SETUP_SECONDS,
             )
-            return False
+            await self.dispatch(ATTR_SETUP, False)
+        finally:
+            if self._setup_task is asyncio.current_task():
+                self._setup_task = None
 
-        errors: list[FrameType] = []
-        for data_key in REQUIRED_KEYS:
-            if not self.get_nowait(ATTR_CONNECTED, True):
-                return False
+    @event_listener(filter=on_change)
+    async def on_event_connected(self, connected: bool) -> None:
+        """Start or cancel device setup on connection state change."""
+        if connected and self._setup_keys:
+            self._setup_task = self.create_task(self._setup(), name="ecomax_setup_task")
+            return
 
-            if not self._should_request_setup_key(data_key):
-                continue
-
-            try:
-                await self.request(data_key.key, data_key.provided_by)
-            except RequestError as request_error:
-                if not self.get_nowait(ATTR_CONNECTED, True):
-                    return False
-
-                errors.append(request_error.frame_type)
-
-        if errors:
-            self.dispatch_nowait(ATTR_FRAME_ERRORS, errors)
-
-        _LOGGER.debug("Device entry setup done")
-        return True
+        if self._setup_task is not None and not self._setup_task.done():
+            self._setup_task.cancel()
+            self._setup_task = None
 
     @event_listener
     async def on_event_ecomax_parameters(

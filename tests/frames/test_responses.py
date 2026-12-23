@@ -116,6 +116,7 @@ def test_schedules_response(message, data) -> None:
 )
 async def test_thermostat_parameters_response(ecomax: EcoMAX, message, data) -> None:
     """Test a thermostat parameters response."""
+    assert ThermostatParametersResponse(message=message).data == {}
     frame = ThermostatParametersResponse(message=message)
     frame.assign_to(ecomax)
     ecomax.load_nowait({ATTR_THERMOSTATS_AVAILABLE: 3})
