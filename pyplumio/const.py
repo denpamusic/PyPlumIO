@@ -64,6 +64,8 @@ class DeviceState(IntEnum):
     MANUAL = 9
     UNSEALING = 10
     OTHER = 11
+    # Semantic states without a universal wire value (outside uint8 0..255).
+    CLEANING = 256
 
     @classmethod
     def _missing_(cls, value: Any) -> DeviceState | None:
@@ -74,6 +76,12 @@ class DeviceState(IntEnum):
 EXTRA_DEVICE_STATES: Final = {
     12: DeviceState.STABILIZATION,  # ecoMAX 810P-L TOUCH
     23: DeviceState.STABILIZATION,  # ecoMAX 860P3-O
+}
+
+MODEL_DEVICE_STATES: Final[dict[str, dict[int, DeviceState]]] = {
+    "ecoMAX 860P3-C": {
+        6: DeviceState.CLEANING,
+    },
 }
 
 
