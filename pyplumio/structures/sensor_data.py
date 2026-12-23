@@ -9,9 +9,16 @@ import math
 import struct
 from typing import Any, Final
 
-from pyplumio.const import ATTR_SCHEDULE, BYTE_UNDEFINED, DeviceState, LambdaState
+from pyplumio.const import (
+    ATTR_SCHEDULE,
+    BYTE_UNDEFINED,
+    MODEL_DEVICE_STATES,
+    DeviceState,
+    LambdaState,
+)
 from pyplumio.data_types import Float, UnsignedInt, UnsignedShort
 from pyplumio.structures import StructureDecoder
+from pyplumio.structures.product_info import ATTR_PRODUCT, ProductInfo
 
 ATTR_AIR_IN_TEMP: Final = "air_in_temp"
 ATTR_AIR_OUT_TEMP: Final = "air_out_temp"
@@ -160,6 +167,26 @@ struct_vendor = struct.Struct("<BB")
 
 class SensorDataStructure(StructureDecoder):
     """Represents a sensor data structure."""
+
+    def _decode_state(self, message: bytes, data: dict[str, Any]) -> None:
+        """Decode device state from the message."""
+        state = message[self._offset]
+        self._offset += 1
+        device = self.frame.handler
+        product: ProductInfo | None = (
+            device.get_nowait(ATTR_PRODUCT) if device else None
+        )
+        if (
+            product is not None
+            and (override := MODEL_DEVICE_STATES.get(product.model, {}).get(state))
+            is not None
+        ):
+            data[ATTR_STATE] = override
+            return
+
+        data[ATTR_STATE] = state
+        with suppress(ValueError):
+            data[ATTR_STATE] = DeviceState(state)
 
     def _decode_outputs(self, message: bytes, data: dict[str, Any]) -> None:
         """Decode outputs from message."""
@@ -366,11 +393,8 @@ class SensorDataStructure(StructureDecoder):
 
     def decode(self, message: bytes, data: dict[str, Any], offset: int = 0) -> None:
         """Decode bytes and return message data and offset."""
-        data[ATTR_STATE] = message[offset]
-        self._offset = offset + 1
-        with suppress(ValueError):
-            data[ATTR_STATE] = DeviceState(data[ATTR_STATE])
-
+        self._offset = offset
+        self._decode_state(message, data)
         self._decode_outputs(message, data)
         self._decode_output_flags(message, data)
         self._decode_temperatures(message, data)
