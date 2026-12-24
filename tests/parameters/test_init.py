@@ -334,6 +334,30 @@ class TestParameter:
         mock_create_request.assert_not_awaited()
         mock_put.assert_not_awaited()
 
+    @patch.object(DummyParameter, "create_request", new_callable=AsyncMock)
+    @patch("asyncio.Queue.put_nowait")
+    async def test_set_unconfirmed_value_again(
+        self, mock_put_nowait, mock_create_request, parameter: Parameter
+    ) -> None:
+        """Test set with a value that the device never confirmed.
+
+        The request may have been lost on the way, so the device may
+        still hold the old value. Setting the same value again must send
+        a new request instead of reporting success.
+        """
+        assert await parameter.set(5, timeout=0) is False
+        assert parameter == 5
+        assert parameter.update_pending.is_set() is True
+        mock_put_nowait.assert_called_once_with(mock_create_request.return_value)
+
+        assert await parameter.set(5, timeout=0) is False
+        assert mock_put_nowait.call_count == 2
+
+        # Once the device reports the value, it's unchanged again.
+        parameter.update(ParameterValues(value=5, min_value=0, max_value=10))
+        assert await parameter.set(5, timeout=0) is True
+        assert mock_put_nowait.call_count == 2
+
     @patch.object(DummyParameter, "validate")
     @patch.object(DummyParameter, "create_request", new_callable=AsyncMock)
     @patch("asyncio.Queue.put_nowait")
