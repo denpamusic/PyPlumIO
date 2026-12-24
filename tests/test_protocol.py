@@ -286,6 +286,46 @@ class TestAsyncProtocol:
         assert protocol.statistics.connection_losses == 1
         assert protocol.statistics.failed_frames == 0
 
+    @patch("asyncio.create_task")
+    @patch("pyplumio.protocol.AsyncProtocol.connection_lost", new_callable=Mock)
+    @patch("pyplumio.protocol.FrameReader.read", side_effect=(None, response, OSError))
+    @patch("pyplumio.devices.Device.dispatch_nowait")
+    async def test_frame_handler_holds_writes_out_of_turn(
+        self, mock_dispatch_nowait, mock_read, mock_connection_lost, mock_create_task
+    ) -> None:
+        """Test that frame handler doesn't write out of turn.
+
+        The reader returns None for a frame addressed to another device.
+        On a bus, such a frame starts the turn of that device, and
+        a frame written right after it may collide with the answer or
+        go unanswered. The handler must hold its frames until it reads
+        a frame meant for this device or for everyone.
+        """
+        protocol = AsyncProtocol()
+        protocol.connected.set()
+        first_request = Request()
+        second_request = Request()
+        protocol._write_queue.put_nowait(first_request)
+        protocol._write_queue.put_nowait(second_request)
+        written: list[tuple[Request, int]] = []
+
+        async def write(frame: Request) -> None:
+            """Note the frame and the number of frames read before it."""
+            written.append((frame, mock_read.await_count))
+
+        with patch("pyplumio.protocol.FrameWriter.write", side_effect=write):
+            await protocol.frame_handler(
+                reader=FrameReader(AsyncMock(spec=asyncio.StreamReader)),
+                writer=FrameWriter(AsyncMock(spec=asyncio.StreamWriter)),
+            )
+
+        # Nothing was read before the first frame, so it's sent at once.
+        # The second one has to wait until the frame for another device
+        # is followed by a frame for this one.
+        assert [reads for _, reads in written] == [0, 2]
+        assert written[0][0] is first_request
+        assert written[1][0] is second_request
+
     @pytest.mark.usefixtures("frozen_time")
     async def test_statistics(self, statistics: Statistics) -> None:
         """Test protocol statistics."""
