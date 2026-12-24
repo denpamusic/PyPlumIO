@@ -92,10 +92,12 @@ class BufferedReader:
             self._buffer.extend(data)
             self.trim_to(DEFAULT_BUFFER_SIZE)
         except IncompleteReadError as e:
-            raise ReadError(
-                f"Incomplete read. Tried to read {bytes_to_read} additional bytes "
-                f"to reach a total of {size}, but only {len(e.partial)} bytes were "
-                "available from stream."
+            # The stream has ended, so the missing bytes will never
+            # arrive and reading again would fail in the same way.
+            _LOGGER.debug("Stream ended while ensuring buffer.")
+            raise OSError(
+                "Serial connection broken: stream ended while trying to ensure "
+                f"{size} bytes"
             ) from e
         except asyncio.CancelledError:
             _LOGGER.debug("Read operation cancelled while ensuring buffer")

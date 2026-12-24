@@ -184,17 +184,24 @@ class TestBufferedReader:
         side_effect=asyncio.IncompleteReadError(b"", expected=7),
     )
     async def test_ensure_buffer_with_incomplete_read(
-        self, mock_readexactly, buffered_reader: BufferedReader
+        self, mock_readexactly, buffered_reader: BufferedReader, caplog
     ) -> None:
         """Test ensuring buffer size with incomplete read.
 
-        Ensures that a ReadError is raised when the read is incomplete.
+        Ensures that OSError is raised and logged when the stream ends
+        before the buffer is filled.
         """
-        with pytest.raises(
-            ReadError, match="Incomplete read. Tried to read 5 additional bytes"
+        with (
+            pytest.raises(
+                OSError,
+                match="Serial connection broken: stream ended while trying to "
+                "ensure 5 bytes",
+            ),
+            caplog.at_level(logging.DEBUG),
         ):
             await buffered_reader.ensure_buffer(5)
 
+        assert "Stream ended while ensuring buffer." in caplog.text
         mock_readexactly.assert_awaited_once_with(5)
 
     @patch("asyncio.StreamReader.readexactly", side_effect=asyncio.CancelledError())
@@ -423,9 +430,9 @@ class TestFrameReader:
     ) -> None:
         """Test incomplete header.
 
-        Ensures ReadError is raised for incomplete frame header.
+        Ensures OSError is raised for incomplete frame header.
         """
-        with pytest.raises(ReadError, match="Incomplete read"):
+        with pytest.raises(OSError, match="Serial connection broken"):
             await frame_reader.read()
 
         read_frame_start.assert_awaited_once()
@@ -458,9 +465,9 @@ class TestFrameReader:
     ) -> None:
         """Test incomplete frame.
 
-        Ensures ReadError is raised for incomplete frame data.
+        Ensures OSError is raised for incomplete frame data.
         """
-        with pytest.raises(ReadError, match="Incomplete read"):
+        with pytest.raises(OSError, match="Serial connection broken"):
             await frame_reader.read()
 
         read_frame_start.assert_awaited_once()
