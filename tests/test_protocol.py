@@ -11,6 +11,7 @@ from pyplumio.const import ATTR_CONNECTED, DeviceType
 from pyplumio.devices import PhysicalDevice
 from pyplumio.exceptions import ProtocolError
 from pyplumio.frames import Request, Response
+from pyplumio.frames.requests import ProgramVersionRequest
 from pyplumio.protocol import NEVER, AsyncProtocol, DummyProtocol, Statistics
 from pyplumio.stream import FrameReader, FrameWriter
 
@@ -250,6 +251,40 @@ class TestAsyncProtocol:
         )
 
         return statistics
+
+    @patch("asyncio.create_task")
+    @patch("pyplumio.protocol.AsyncProtocol.connection_lost", new_callable=Mock)
+    async def test_frame_handler_with_stream_ended_mid_frame(
+        self, mock_connection_lost, mock_create_task
+    ) -> None:
+        """Test frame handler on a stream that ended in the middle of a frame.
+
+        The rest of the frame can never arrive, so the handler must
+        report a lost connection instead of reading again.
+        """
+        stream_reader = asyncio.StreamReader()
+        stream_reader.feed_data(ProgramVersionRequest().raw_bytes[:-1])
+        stream_reader.feed_eof()
+        mock_writer = AsyncMock(spec=asyncio.StreamWriter, autospec=True)
+        protocol = AsyncProtocol()
+        protocol.connected.set()
+
+        # A handler that reads again gets the same error at once, without
+        # ever returning to the event loop, so limit it to a few reads.
+        with patch.object(
+            protocol.connected, "is_set", side_effect=(True, True, True, False)
+        ) as mock_is_set:
+            await protocol.frame_handler(
+                reader=FrameReader(stream_reader), writer=FrameWriter(mock_writer)
+            )
+
+        mock_connection_lost.assert_called_once()
+        mock_create_task.assert_called_once_with(
+            mock_connection_lost.return_value, name=None
+        )
+        mock_is_set.assert_called_once()
+        assert protocol.statistics.connection_losses == 1
+        assert protocol.statistics.failed_frames == 0
 
     @pytest.mark.usefixtures("frozen_time")
     async def test_statistics(self, statistics: Statistics) -> None:

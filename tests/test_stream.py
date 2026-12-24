@@ -399,6 +399,21 @@ class TestFrameReader:
 
         mock_read.assert_awaited_once()
 
+    @pytest.mark.parametrize("size", [3, 9], ids=["in_header", "in_body"])
+    async def test_stream_ended_mid_frame(self, size: int) -> None:
+        """Test reading from a stream that ended in the middle of a frame.
+
+        Ensures OSError is raised on every read, since the rest of
+        the frame can never arrive.
+        """
+        stream_reader = asyncio.StreamReader()
+        stream_reader.feed_data(ProgramVersionRequest().raw_bytes[:size])
+        stream_reader.feed_eof()
+        frame_reader = FrameReader(stream_reader)
+        for _ in range(2):
+            with pytest.raises(OSError, match="Serial connection broken"):
+                await frame_reader.read()
+
     @patch(
         "asyncio.StreamReader.readexactly",
         side_effect=asyncio.IncompleteReadError(b"", expected=7),
