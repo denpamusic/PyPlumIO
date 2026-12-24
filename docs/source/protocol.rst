@@ -67,6 +67,81 @@ PyPlumIO library (PIO) can be illustrated with following diagram:
     
     Device network address is listed in square brackets.
 
+Bus Access
+----------
+
+RS-485 is a single line shared by all devices, so only one of them can
+talk at a time. The controller decides which one: it addresses the
+devices one after another, and the addressed device answers at once.
+
+The table below shows one round, as recorded on an ecoMAX 810P-L TOUCH
+with a control panel and with PyPlumIO behind an RS-485 to Wi-Fi bridge.
+The round repeats every 0.87 seconds. The times are accurate to about
+20 ms. Other controllers and other sets of devices will differ in
+details.
+
+.. list-table::
+   :widths: 10 14 14 34 28
+   :header-rows: 1
+
+   * - Time
+     - Sender
+     - Receiver
+     - Frame
+     - Description
+   * - 0 ms
+     - EM[0x45]
+     - ANY[0x00]
+     - :ref:`RegulatorDataMessage<RegulatorData>`
+     - Broadcast.
+   * - 165 ms
+     - EM[0x45]
+     - ANY[0x00]
+     - :ref:`SensorDataMessage<SensorData>`
+     - Broadcast on this controller.
+   * - 300 ms
+     - EM[0x45]
+     - Panel[0x50]
+     - Frame type 10
+     - The control panel's turn.
+   * - At once
+     - Panel[0x50]
+     - ANY[0x00]
+     - Frame type 137
+     - The panel answers with its time or with a parameter change.
+   * - 430 ms
+     - EM[0x45]
+     - [0x51]
+     - :ref:`ProgramVersionRequest<ProgramVersion>`
+     - No such device on this bus, so no answer.
+   * - 560 ms
+     - EM[0x45]
+     - PIO[0x56]
+     - :ref:`CheckDeviceRequest<CheckDevice>`
+     - PyPlumIO's turn.
+   * - At once
+     - PIO[0x56]
+     - EM[0x45]
+     - :ref:`DeviceAvailableResponse<CheckDevice>`
+     - Contains network information.
+   * - 690 ms
+     - EM[0x45]
+     - [0x55]
+     - Frame type 10
+     - No such device on this bus, so no answer.
+
+A device can also send a request of its own while the line is silent.
+The controller answers with the next frame it sends, about 125 ms
+after the request, and the rest of the round moves back by one place.
+
+A frame sent right after the controller has addressed another device
+falls into the turn of that device. It can collide with the answer,
+and this controller left most of such frames unanswered.
+
+This controller broadcasts its acknowledgement of a parameter change
+(seen for frame types 180 and 240) without any data, so the frame
+doesn't tell whose change it acknowledges.
+
 Versioning
 ----------
 
