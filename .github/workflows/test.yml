@@ -30,7 +30,7 @@ jobs:
         run: uv python install ${{ matrix.python-version }}
 
       - name: Run tests with pytest
-        run: uv run --locked --no-default-groups --python ${{ matrix.python-version }} --group test pytest --cov-report=xml:coverage.xml
+        run: uv run --locked --no-default-groups --python ${{ matrix.python-version }} --group test pytest --cov-report=xml:coverage.xml --junitxml=junit.xml
 
       - name: Upload coverage reports to Codecov
         if: matrix.python-version == '3.11'
@@ -38,5 +38,13 @@ jobs:
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
           files: coverage.xml
+          fail_ci_if_error: false
+
+      - name: Upload test results to Codecov
+        if: ${{ !cancelled() && matrix.python-version == '3.11' }}
+        uses: codecov/test-results-action@v1
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          file: junit.xml
           fail_ci_if_error: false
 
