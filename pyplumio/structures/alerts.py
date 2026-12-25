@@ -45,7 +45,7 @@ def seconds_to_datetime(timestamp: int) -> datetime:
     in seconds counted from Jan 1st, 2000.
     """
 
-    def datetime_kwargs(timestamp: int) -> Generator[tuple[Any, int]]:
+    def datetime_kwargs(timestamp: int) -> Generator[tuple[str, Any]]:
         """Yield a tuple, that represents a single datetime kwarg."""
         for name, seconds, offset in DATETIME_INTERVALS:
             value = timestamp // seconds
