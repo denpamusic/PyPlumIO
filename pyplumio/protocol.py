@@ -198,6 +198,10 @@ class AsyncProtocol(Protocol, EventManager[PhysicalDevice]):
     - Sends frames from the write queue to the device via frame writer
     - Reads incoming frames via frame reader and processes them
 
+    A frame is sent only right after reading a frame addressed to this
+    device or to all devices. A frame addressed to another device
+    starts the turn of that device on the bus.
+
     Each received frame is passed to appropriate device handler for
     further processing.
     """
@@ -277,19 +281,24 @@ class AsyncProtocol(Protocol, EventManager[PhysicalDevice]):
     async def frame_handler(self, reader: FrameReader, writer: FrameWriter) -> None:
         """Handle frame reads and writes."""
         await self.connected.wait()
+        # A frame addressed to another device gives the floor to that
+        # device, and the controller may not serve other frames then.
+        has_floor = True
         while self.connected.is_set():
             try:
                 frame: Frame | None
 
                 # Handle pending writes.
-                if not self._write_queue.empty():
+                if not self._write_queue.empty() and has_floor:
                     frame = self._write_queue.get_nowait()
                     await writer.write(frame)
                     self._write_queue.task_done()
                     self.statistics.update_sent(frame)
 
                 # Read and process frame.
+                has_floor = False
                 if frame := await reader.read():
+                    has_floor = True
                     self.statistics.update_received(frame)
                     device = await self._get_device_entry(frame.sender)
                     device.handle_frame(frame)
