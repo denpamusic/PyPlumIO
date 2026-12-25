@@ -17,6 +17,10 @@ boolean value. `True` if write was successful, `False` otherwise.
     else:
         print("Error while trying to set heating target temperature.")
 
+A write that wasn't confirmed by the device can be repeated: the
+parameter keeps the new value, but calling the setter with that value
+again sends another request, until the device reports the value back.
+
 .. autofunction:: pyplumio.devices.Device.set_nowait
 
 When using non-blocking setter, you can't access the result as task is

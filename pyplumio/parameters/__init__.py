@@ -197,8 +197,8 @@ class Parameter(ABC):
         _LOGGER.info(
             "Attempting to update '%s' parameter to %d", self.description.name, value
         )
-        if value == self.values.value:
-            # Value is unchanged
+        if value == self.values.value and not self.update_pending.is_set():
+            # Value is unchanged and the device has confirmed it.
             return True
 
         self._values = replace(self._values, value=value)
