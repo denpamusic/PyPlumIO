@@ -37,3 +37,6 @@ jobs:
       - name: Run complexipy
         run: uv run --locked --no-default-groups --python 3.11 --group lint complexipy . --max-complexity-allowed 15
 
+      - name: Run arid
+        run: uv run --locked --no-default-groups --python 3.11 --group lint arid pyplumio
+

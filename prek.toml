@@ -12,4 +12,5 @@ hooks = [
     { id = "codespell", name = "codespell", entry = "uv run --frozen codespell", language = "system", types = ["text"] },
     { id = "mypy", name = "mypy", entry = "uv run --frozen mypy pyplumio tests", language = "system", types_or = ["python", "pyi"], pass_filenames = false },
     { id = "complexipy", name = "complexipy", entry = "uv run --frozen complexipy", language = "system", types = ["python"] },
+    { id = "arid", name = "arid", entry = "uv run --frozen arid", language = "system", types = ["python"] },
 ]

@@ -116,10 +116,6 @@ dmypy.json
 # Complexipy
 .complexipy_cache/
 
-# QLTY
-.qlty/results/
-.qlty/out/
-
 # AI agents
 .agents/
 

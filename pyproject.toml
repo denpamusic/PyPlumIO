@@ -55,6 +55,7 @@ test = [
     "pytest-cov>=6.0.0",
 ]
 lint = [
+    "arid>=2.2.4",
     "codespell>=2.4.3",
     "complexipy>=8.0.1",
     "ruff>=0.17.0",
@@ -91,6 +92,16 @@ skip = ".git,.mypy_cache,.pytest_cache,.ruff_cache,.venv,.vscode,build,docs"
 
 [tool.complexipy]
 max-complexity-allowed = 15
+
+[tool.arid]
+min-lines = 15
+ignore-comments = true
+ignore-docstrings = true
+ignore-imports = true
+ignore-signatures = true
+exclude = [
+    "tests/**",
+]
 
 [tool.mypy]
 python_version = "3.11"
