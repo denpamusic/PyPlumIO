@@ -546,13 +546,35 @@ async def test_ecomax_reconnect_resumes_setup() -> None:
         ]
 
         calls.clear()
-        mock_reader = AsyncMock(spec=asyncio.StreamReader)
-        mock_writer = AsyncMock(spec=asyncio.StreamWriter)
-        protocol.connection_established(mock_reader, mock_writer)
+        protocol.connection_established(
+            AsyncMock(spec=asyncio.StreamReader),
+            AsyncMock(spec=asyncio.StreamWriter),
+        )
         await protocol.wait_until_done()
         await ecomax.wait_until_done()
 
-    assert isinstance(protocol._write_queue.get_nowait(), StartMasterRequest)
+        # Transport reconnect alone does not mark device connected or resume setup.
+        assert isinstance(protocol._write_queue.get_nowait(), StartMasterRequest)
+        assert ecomax.get_nowait(ATTR_CONNECTED) is False
+        assert ecomax.get_nowait(ATTR_SETUP) is None
+        assert calls == []
+
+    # First valid frame received after reconnect marks device connected and
+    # resumes setup for the remaining keys.
+    async def _read_one_frame() -> Response | None:
+        """Return one valid frame and then stop the frame handler loop."""
+        protocol.connected.clear()
+        return Response(sender=DeviceType.ECOMAX)
+
+    with (
+        patch.object(EcoMAX, "request", side_effect=_request_with_disconnect),
+        patch.object(protocol, "_get_device_entry", AsyncMock(return_value=ecomax)),
+        patch("pyplumio.protocol.FrameReader.read", side_effect=_read_one_frame),
+    ):
+        assert protocol.reader is not None and protocol.writer is not None
+        await protocol.frame_handler(reader=protocol.reader, writer=protocol.writer)
+        await ecomax.wait_until_done()
+
     assert ecomax.get_nowait(ATTR_CONNECTED) is True
     assert ecomax.get_nowait(ATTR_SETUP) is True
     assert ATTR_FRAME_ERRORS not in ecomax.data

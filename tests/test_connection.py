@@ -10,7 +10,12 @@ from unittest.mock import AsyncMock, Mock, patch
 import pytest
 from serialx import Parity, StopBits
 
-from pyplumio.connection import RECONNECT_AFTER_SECONDS, Connection, SerialConnection
+from pyplumio.connection import (
+    CONNECT_COOLDOWN_SECONDS,
+    RECONNECT_AFTER_SECONDS,
+    Connection,
+    SerialConnection,
+)
 from pyplumio.devices.ecomax import EcoMAX
 from pyplumio.exceptions import ConnectionFailedError
 from pyplumio.protocol import AsyncProtocol, DummyProtocol, Protocol
@@ -69,6 +74,43 @@ class TestConnection:
         mock_open_connection.assert_awaited_once()
         await connection.close()
         mock_protocol.shutdown.assert_awaited_once()
+
+    @patch.object(
+        DummyConnection, "_open_connection", return_value=("reader", "writer")
+    )
+    @patch(
+        "pyplumio.connection.time.monotonic",
+        side_effect=(100.0, 101.0, 105.0, 115.0, 115.0, 116.0),
+    )
+    async def test_connect_cooldown(
+        self,
+        mock_monotonic,
+        mock_open_connection,
+        mock_protocol,
+        skip_asyncio_sleep,
+    ) -> None:
+        """Test cooldown between rapid connection attempts."""
+        mock_protocol.shutdown = AsyncMock()
+        connection = DummyConnection(protocol=mock_protocol, reconnect_on_failure=False)
+
+        # First connection attempt runs immediately without sleeping.
+        await connection.connect()
+        skip_asyncio_sleep.assert_not_called()
+
+        # Rapid retry within cooldown window sleeps for remaining time.
+        await connection.connect()
+        skip_asyncio_sleep.assert_called_once_with(CONNECT_COOLDOWN_SECONDS - 1.0)
+
+        # Attempt after cooldown has elapsed runs immediately.
+        skip_asyncio_sleep.reset_mock()
+        await connection.connect()
+        skip_asyncio_sleep.assert_not_called()
+
+        # Explicit close resets cooldown so the next connect runs immediately.
+        await connection.close()
+        await connection.connect()
+        skip_asyncio_sleep.assert_not_called()
+        assert mock_open_connection.await_count == 4
 
     @pytest.mark.parametrize("reconnect_on_failure", [True, False])
     @patch.object(

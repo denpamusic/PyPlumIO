@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock, Mock, patch
 import pytest
 
 from pyplumio.const import ATTR_CONNECTED, DeviceType
-from pyplumio.devices import PhysicalDevice
+from pyplumio.devices import Device, PhysicalDevice
 from pyplumio.exceptions import ProtocolError
 from pyplumio.frames import Request, Response
 from pyplumio.frames.requests import ProgramVersionRequest
@@ -114,10 +114,8 @@ class TestAsyncProtocol:
             mock_frame_handler.return_value, name="frame_handler_task"
         )
 
-        # Test devices were notified.
-        mock_physical_device.dispatch_nowait.assert_called_once_with(
-            ATTR_CONNECTED, True
-        )
+        # Test devices are not marked connected before receiving a frame.
+        mock_physical_device.dispatch_nowait.assert_not_called()
         mock_put_nowait.assert_called_once_with(mock_start_master_request.return_value)
         mock_start_master_request.assert_called_once_with(recipient=DeviceType.ECOMAX)
 
@@ -125,15 +123,36 @@ class TestAsyncProtocol:
         mock_reset_transfer_statistics.assert_called_once()
         assert protocol.statistics.connected_since == datetime.now()
 
+    @pytest.mark.usefixtures("frozen_time")
     async def test_mark_connected(self) -> None:
-        """Test marking existing devices as connected."""
+        """Test marking connection as connected without notifying devices."""
         protocol = AsyncProtocol()
         mock_physical_device = Mock(spec=PhysicalDevice)
         await protocol.dispatch("physical_device", mock_physical_device)
         protocol._mark_connected()
-        mock_physical_device.dispatch_nowait.assert_called_once_with(
-            ATTR_CONNECTED, True
-        )
+        assert protocol.connected.is_set()
+        assert protocol.network_info.server_status is True
+        assert protocol.statistics.connected_since == datetime.now()
+        mock_physical_device.dispatch_nowait.assert_not_called()
+
+    async def test_mark_disconnected(self) -> None:
+        """Test marking connection as disconnected."""
+        protocol = AsyncProtocol()
+        protocol.connected.set()
+        protocol.network_info.server_status = True
+        connected_device = Mock(spec=PhysicalDevice)
+        connected_device.get_nowait.return_value = True
+        disconnected_device = Mock(spec=PhysicalDevice)
+        disconnected_device.get_nowait.return_value = False
+        await protocol.dispatch("connected_device", connected_device)
+        await protocol.dispatch("disconnected_device", disconnected_device)
+        protocol._mark_disconnected()
+        assert not protocol.connected.is_set()
+        assert protocol.network_info.server_status is False
+        connected_device.get_nowait.assert_called_once_with(ATTR_CONNECTED)
+        connected_device.dispatch_nowait.assert_called_once_with(ATTR_CONNECTED, False)
+        disconnected_device.get_nowait.assert_called_once_with(ATTR_CONNECTED)
+        disconnected_device.dispatch_nowait.assert_not_called()
 
     @patch("asyncio.Event.is_set", return_value=True)
     @patch("asyncio.Event.clear")
@@ -143,6 +162,7 @@ class TestAsyncProtocol:
         mock_connection_lost_callback = AsyncMock()
         protocol.on_connection_lost.add(mock_connection_lost_callback)
         mock_physical_device = Mock(spec=PhysicalDevice)
+        mock_physical_device.get_nowait.return_value = True
         await protocol.dispatch("physical_device", mock_physical_device)
         mock_writer = AsyncMock(spec=FrameWriter, autospec=True)
         protocol.writer = mock_writer
@@ -173,6 +193,7 @@ class TestAsyncProtocol:
         """Test connection shutdown."""
         protocol = AsyncProtocol()
         mock_physical_device = Mock(spec=PhysicalDevice)
+        mock_physical_device.get_nowait.return_value = True
         await protocol.dispatch("physical_device", mock_physical_device)
         protocol.connected.set()
         mock_writer = AsyncMock(spec=FrameWriter, autospec=True)
@@ -199,10 +220,16 @@ class TestAsyncProtocol:
         "pyplumio.protocol.FrameReader.read",
         side_effect=(response, response, ProtocolError, Exception, OSError),
     )
-    @patch("pyplumio.devices.Device.dispatch_nowait")
+    @patch("pyplumio.devices.ecomax.EcoMAX.on_event_connected")
+    @patch(
+        "pyplumio.devices.Device.dispatch",
+        autospec=True,
+        side_effect=Device.dispatch,
+    )
     async def test_frame_handler(
         self,
-        mock_dispatch_nowait,
+        mock_dispatch,
+        mock_on_event_connected,
         mock_read,
         mock_write,
         mock_connection_lost,
@@ -238,7 +265,10 @@ class TestAsyncProtocol:
 
         # Test read and device creation.
         assert mock_read.await_count == 5
-        mock_dispatch_nowait.assert_called_once_with(ATTR_CONNECTED, True)
+        ecomax = protocol.get_nowait("ecomax")
+        assert ecomax is not None
+        assert ecomax.get_nowait(ATTR_CONNECTED) is True
+        mock_dispatch.assert_awaited_once_with(ecomax, ATTR_CONNECTED, True)
 
         # Test log messages.
         assert "Can't process received frame" in caplog.text
@@ -288,10 +318,33 @@ class TestAsyncProtocol:
 
     @patch("asyncio.create_task")
     @patch("pyplumio.protocol.AsyncProtocol.connection_lost", new_callable=Mock)
+    @patch("pyplumio.protocol.FrameReader.read", side_effect=(response, OSError))
+    @patch("pyplumio.devices.ecomax.EcoMAX.handle_frame", side_effect=ProtocolError)
+    async def test_frame_handler_error_does_not_mark_connected(
+        self, mock_handle_frame, mock_read, mock_connection_lost, mock_create_task
+    ) -> None:
+        """Test that a frame handling error does not mark the device connected."""
+        protocol = AsyncProtocol()
+        protocol.connected.set()
+        await protocol.frame_handler(
+            reader=FrameReader(AsyncMock(spec=asyncio.StreamReader)),
+            writer=FrameWriter(AsyncMock(spec=asyncio.StreamWriter)),
+        )
+        ecomax = protocol.get_nowait("ecomax")
+        assert ecomax is not None
+        assert not ecomax.get_nowait(ATTR_CONNECTED)
+        assert protocol.statistics.failed_frames == 1
+
+    @patch("asyncio.create_task")
+    @patch("pyplumio.protocol.AsyncProtocol.connection_lost", new_callable=Mock)
     @patch("pyplumio.protocol.FrameReader.read", side_effect=(None, response, OSError))
-    @patch("pyplumio.devices.Device.dispatch_nowait")
+    @patch("pyplumio.devices.ecomax.EcoMAX.on_event_connected", new_callable=AsyncMock)
     async def test_frame_handler_holds_writes_out_of_turn(
-        self, mock_dispatch_nowait, mock_read, mock_connection_lost, mock_create_task
+        self,
+        mock_on_event_connected,
+        mock_read,
+        mock_connection_lost,
+        mock_create_task,
     ) -> None:
         """Test that frame handler doesn't write out of turn.
 
