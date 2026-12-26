@@ -7,6 +7,7 @@ import asyncio
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 import logging
+import time
 from types import MappingProxyType
 from typing import Any, Final
 
@@ -21,6 +22,7 @@ from pyplumio.utils import timeout
 
 _LOGGER = logging.getLogger(__name__)
 
+CONNECT_COOLDOWN_SECONDS: Final = 5
 TRY_CONNECT_FOR_SECONDS: Final = 5
 RECONNECT_AFTER_SECONDS: Final = 20
 DEFAULT_BAUDRATE: Final = 115200
@@ -32,8 +34,15 @@ class Connection(ABC, TaskManager):
     All specific connection classes MUST be inherited from this class.
     """
 
-    __slots__ = ("_protocol", "_reconnect_on_failure", "_options", "_retries")
+    __slots__ = (
+        "_last_connect",
+        "_options",
+        "_protocol",
+        "_reconnect_on_failure",
+        "_retries",
+    )
 
+    _last_connect: float | None
     _protocol: Protocol
     _reconnect_on_failure: bool
     _options: dict[str, Any]
@@ -53,8 +62,9 @@ class Connection(ABC, TaskManager):
         if reconnect_on_failure:
             protocol.on_connection_lost.add(self._reconnect)
 
-        self._reconnect_on_failure = reconnect_on_failure
+        self._last_connect = None
         self._protocol = protocol
+        self._reconnect_on_failure = reconnect_on_failure
         self._options = options
         self._retries = 0
 
@@ -73,6 +83,15 @@ class Connection(ABC, TaskManager):
 
     async def _connect(self) -> None:
         """Establish connection and initialize the protocol object."""
+        if self._last_connect is not None:
+            cooldown = CONNECT_COOLDOWN_SECONDS - (
+                time.monotonic() - self._last_connect
+            )
+            if cooldown > 0:
+                await asyncio.sleep(cooldown)
+
+        self._last_connect = time.monotonic()
+
         try:
             reader, writer = await self._open_connection()
             self.protocol.connection_established(reader, writer)
@@ -113,6 +132,7 @@ class Connection(ABC, TaskManager):
         """Close the connection."""
         self.cancel_tasks()
         await self.protocol.shutdown()
+        self._last_connect = None
 
     @asynccontextmanager
     async def device(

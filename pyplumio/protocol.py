@@ -243,15 +243,14 @@ class AsyncProtocol(Protocol, EventManager[PhysicalDevice]):
         self.connected.set()
         self.network_info.server_status = True
         self.statistics.connected_since = datetime.now()
-        for device in self.data.values():
-            device.dispatch_nowait(ATTR_CONNECTED, True)
 
     def _mark_disconnected(self) -> None:
         """Mark connection as disconnected."""
         self.connected.clear()
         self.network_info.server_status = False
         for device in self.data.values():
-            device.dispatch_nowait(ATTR_CONNECTED, False)
+            if device.get_nowait(ATTR_CONNECTED):
+                device.dispatch_nowait(ATTR_CONNECTED, False)
 
     def _clear_write_queue(self) -> None:
         """Clear the write queue."""
@@ -302,6 +301,9 @@ class AsyncProtocol(Protocol, EventManager[PhysicalDevice]):
                     self.statistics.update_received(frame)
                     device = await self._get_device_entry(frame.sender)
                     device.handle_frame(frame)
+                    # Mark device as connected on first frame.
+                    if not device.get_nowait(ATTR_CONNECTED):
+                        await device.dispatch(ATTR_CONNECTED, True)
 
             except ProtocolError as e:
                 self.statistics.failed_frames += 1
@@ -320,7 +322,6 @@ class AsyncProtocol(Protocol, EventManager[PhysicalDevice]):
         device = await PhysicalDevice.create(
             device_type, write_queue=self._write_queue, network_info=self._network_info
         )
-        device.dispatch_nowait(ATTR_CONNECTED, True)
         await self.dispatch(name, device)
         self.statistics.update_devices(device)
         return device
