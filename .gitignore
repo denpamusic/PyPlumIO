@@ -44,6 +44,7 @@ htmlcov/
 .cache
 nosetests.xml
 coverage.xml
+junit.xml
 *.cover
 .hypothesis/
 .pytest_cache/
@@ -115,10 +116,6 @@ dmypy.json
 
 # Complexipy
 .complexipy_cache/
-
-# QLTY
-.qlty/results/
-.qlty/out/
 
 # AI agents
 .agents/
