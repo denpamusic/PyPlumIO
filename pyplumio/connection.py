@@ -6,6 +6,7 @@ from abc import ABC, abstractmethod
 import asyncio
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
+from datetime import timedelta
 import logging
 import time
 from types import MappingProxyType
@@ -22,9 +23,10 @@ from pyplumio.utils import timeout
 
 _LOGGER = logging.getLogger(__name__)
 
-CONNECT_COOLDOWN_SECONDS: Final = 5
-TRY_CONNECT_FOR_SECONDS: Final = 5
-RECONNECT_AFTER_SECONDS: Final = 20
+CONNECT_COOLDOWN: Final = timedelta(seconds=5)
+CONNECT_TIMEOUT: Final = timedelta(seconds=5)
+RECONNECT_TIMEOUT: Final = timedelta(seconds=20)
+
 DEFAULT_BAUDRATE: Final = 115200
 
 
@@ -84,7 +86,7 @@ class Connection(ABC, TaskManager):
     async def _connect(self) -> None:
         """Establish connection and initialize the protocol object."""
         if self._last_connect is not None:
-            cooldown = CONNECT_COOLDOWN_SECONDS - (
+            cooldown = CONNECT_COOLDOWN.total_seconds() - (
                 time.monotonic() - self._last_connect
             )
             if cooldown > 0:
@@ -114,10 +116,10 @@ class Connection(ABC, TaskManager):
                         "Unable to connect to the device. Connection we be retried "
                         "automatically every %i seconds in background."
                     ),
-                    RECONNECT_AFTER_SECONDS,
+                    RECONNECT_TIMEOUT.total_seconds(),
                 )
             self._retries += 1
-            await asyncio.sleep(RECONNECT_AFTER_SECONDS)
+            await asyncio.sleep(RECONNECT_TIMEOUT.total_seconds())
             self.create_task(self._reconnect(), name="reconnect_task")
 
     async def connect(self) -> None:
@@ -154,7 +156,7 @@ class Connection(ABC, TaskManager):
         """Return connection options."""
         return MappingProxyType(self._options)
 
-    @timeout(TRY_CONNECT_FOR_SECONDS)
+    @timeout(CONNECT_TIMEOUT.total_seconds())
     @abstractmethod
     async def _open_connection(
         self,
@@ -194,7 +196,7 @@ class SerialConnection(Connection):
         """Return a serializable string representation."""
         return f"SerialConnection(url={self.url}, options={self.options})"
 
-    @timeout(TRY_CONNECT_FOR_SECONDS)
+    @timeout(CONNECT_TIMEOUT.total_seconds())
     async def _open_connection(
         self,
     ) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:

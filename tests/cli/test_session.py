@@ -11,7 +11,7 @@ from serialx import SerialException
 
 import pyplumio
 from pyplumio.cli.session import (
-    RECONNECT_AFTER_SECONDS,
+    RECONNECT_TIMEOUT,
     SERVICE_PARAMETERS_REQUEST,
     UID_REQUEST,
     Session,
@@ -542,7 +542,7 @@ async def test_session_reconnect_loop(
         await session.wait_until_done()
 
     assert mock_connection.connect.await_count == 3
-    skip_asyncio_sleep.assert_has_calls([call(RECONNECT_AFTER_SECONDS)] * 3)
+    skip_asyncio_sleep.assert_has_calls([call(RECONNECT_TIMEOUT.total_seconds())] * 3)
     mock_connection.writer.write.assert_awaited_once()
     mock_connection.reader.read.assert_awaited_once()
     assert any(

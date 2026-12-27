@@ -14,8 +14,8 @@ from pyplumio.exceptions import ChecksumError, ReadError, UnknownDeviceError
 from pyplumio.frames import ECONET_TYPE, ECONET_VERSION
 from pyplumio.frames.requests import EcomaxParametersRequest, ProgramVersionRequest
 from pyplumio.stream import (
+    CLOSE_TIMEOUT,
     DEFAULT_BUFFER_SIZE,
-    FORCE_CLOSE_AFTER_SECONDS,
     MAX_FRAME_LENGTH,
     BufferedReader,
     FrameReader,
@@ -136,7 +136,7 @@ class TestFrameWriter:
         # Check for timeout decorator presence and value.
         assert (
             getattr(FrameWriter.wait_closed, "_has_timeout_seconds", None)
-            == FORCE_CLOSE_AFTER_SECONDS
+            == CLOSE_TIMEOUT.total_seconds()
         )
 
 

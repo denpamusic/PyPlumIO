@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from asyncio import IncompleteReadError, StreamReader, StreamWriter
+from datetime import timedelta
 import logging
 from typing import Final, NamedTuple, SupportsIndex
 
@@ -22,9 +23,9 @@ from pyplumio.frames import (
 )
 from pyplumio.utils import timeout
 
-WAIT_FOR_READ_SECONDS: Final = 10
-WAIT_FOR_WRITE_SECONDS: Final = 10
-FORCE_CLOSE_AFTER_SECONDS: Final = 10
+READ_TIMEOUT: Final = timedelta(seconds=10)
+WRITE_TIMEOUT: Final = timedelta(seconds=10)
+CLOSE_TIMEOUT: Final = timedelta(seconds=10)
 
 MIN_FRAME_LENGTH: Final = 10
 MAX_FRAME_LENGTH: Final = 1000
@@ -45,7 +46,7 @@ class FrameWriter:
         """Initialize a new frame writer."""
         self._writer = writer
 
-    @timeout(WAIT_FOR_WRITE_SECONDS)
+    @timeout(WRITE_TIMEOUT.total_seconds())
     async def write(self, frame: Frame) -> None:
         """Send the frame and wait until send buffer is empty."""
         self._writer.write(frame.raw_bytes)
@@ -62,7 +63,7 @@ class FrameWriter:
                 "Failed to close the frame writer due to an unexpected error"
             )
 
-    @timeout(FORCE_CLOSE_AFTER_SECONDS)
+    @timeout(CLOSE_TIMEOUT.total_seconds())
     async def wait_closed(self) -> None:
         """Wait until the frame writer is closed."""
         await self._writer.wait_closed()
@@ -191,7 +192,7 @@ class FrameReader:
 
             await self._reader.read_into_buffer(MAX_FRAME_LENGTH)
 
-    @timeout(WAIT_FOR_READ_SECONDS)
+    @timeout(READ_TIMEOUT.total_seconds())
     async def read(self) -> Frame | None:
         """Read the frame and return corresponding handler object."""
         header = await self._read_header()

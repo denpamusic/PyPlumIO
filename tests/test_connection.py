@@ -11,8 +11,8 @@ import pytest
 from serialx import Parity, StopBits
 
 from pyplumio.connection import (
-    CONNECT_COOLDOWN_SECONDS,
-    RECONNECT_AFTER_SECONDS,
+    CONNECT_COOLDOWN,
+    RECONNECT_TIMEOUT,
     Connection,
     SerialConnection,
 )
@@ -99,7 +99,9 @@ class TestConnection:
 
         # Rapid retry within cooldown window sleeps for remaining time.
         await connection.connect()
-        skip_asyncio_sleep.assert_called_once_with(CONNECT_COOLDOWN_SECONDS - 1.0)
+        skip_asyncio_sleep.assert_called_once_with(
+            CONNECT_COOLDOWN.total_seconds() - 1.0
+        )
 
         # Attempt after cooldown has elapsed runs immediately.
         skip_asyncio_sleep.reset_mock()
@@ -132,8 +134,9 @@ class TestConnection:
             with caplog.at_level(logging.ERROR):
                 await connection.connect()
                 assert "Unable to connect to the device." in caplog.text
+                reconnect_timeout = RECONNECT_TIMEOUT.total_seconds()
                 assert (
-                    f"automatically every {RECONNECT_AFTER_SECONDS} seconds"
+                    f"automatically every {int(reconnect_timeout)} seconds"
                     in caplog.text
                 )
 

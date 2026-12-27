@@ -14,7 +14,7 @@ import sys
 import traceback
 from typing import Final
 
-from pyplumio.cli.session import DEFAULT_INTERVAL_SECONDS
+from pyplumio.cli.session import POLL_INTERVAL
 from pyplumio.connection import DEFAULT_BAUDRATE
 
 MAX_CONSOLE_PROCESSES: Final = 4
@@ -84,7 +84,7 @@ def _run_cli(argv: Sequence[str] | None) -> int:
     parser.add_argument(
         "--interval",
         type=float,
-        default=DEFAULT_INTERVAL_SECONDS,
+        default=POLL_INTERVAL.total_seconds(),
         help="poll interval",
     )
     parser.add_argument(

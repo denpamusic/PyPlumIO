@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Callable, Sequence
 from contextlib import suppress
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 import logging
 from typing import Final, TypeVar, cast
 
@@ -29,11 +29,12 @@ from pyplumio.structures.product_info import ATTR_PRODUCT, ProductInfo
 
 _LOGGER = logging.getLogger(__name__)
 
-DEFAULT_INTERVAL_SECONDS: Final = 2.0
-DEFAULT_RETRIES: Final = 3
-DEFAULT_TIMEOUT_SECONDS: Final = 5.0
+POLL_INTERVAL: Final = timedelta(seconds=2)
+POLL_TIMEOUT: Final = timedelta(seconds=5)
+CONNECT_TIMEOUT: Final = timedelta(seconds=5)
+RECONNECT_TIMEOUT: Final = timedelta(seconds=5)
 
-RECONNECT_AFTER_SECONDS: Final = 5
+DEFAULT_RETRIES: Final = 3
 
 UID_REQUEST: Final = requests.UIDRequest(recipient=DeviceType.ECOMAX)
 SERVICE_PARAMETERS_REQUEST: Final = requests.EcomaxServiceParametersRequest(
@@ -75,7 +76,7 @@ class Session(TaskManager):
         self,
         url: str,
         baudrate: int = DEFAULT_BAUDRATE,
-        interval: float = DEFAULT_INTERVAL_SECONDS,
+        interval: float = POLL_INTERVAL.total_seconds(),
         on_update: Callable[[Sequence[tuple[int, ParameterValues]]], None]
         | None = None,
         on_status: Callable[[str], None] | None = None,
@@ -96,7 +97,7 @@ class Session(TaskManager):
     async def connect(
         self,
         retries: int = DEFAULT_RETRIES,
-        timeout: float = DEFAULT_TIMEOUT_SECONDS,
+        timeout: float = CONNECT_TIMEOUT.total_seconds(),
     ) -> ProductInfo:
         """Connect to device and obtain product info."""
         protocol = DummyProtocol()
@@ -155,7 +156,7 @@ class Session(TaskManager):
         """Reconnect to device in background."""
         connection = cast(Connection, self._connection)
         while True:
-            await asyncio.sleep(RECONNECT_AFTER_SECONDS)
+            await asyncio.sleep(RECONNECT_TIMEOUT.total_seconds())
             with suppress(ConnectionFailedError, SerialException):
                 await connection.connect()
                 _LOGGER.warning("Connection restored.")
@@ -167,14 +168,14 @@ class Session(TaskManager):
         self.cancel_tasks()
         _LOGGER.error(
             "Connection lost. Reconnecting in background in %i seconds...",
-            RECONNECT_AFTER_SECONDS,
+            RECONNECT_TIMEOUT.total_seconds(),
         )
         self.create_task(self._reconnect())
 
     async def _read_until(
         self,
         matcher: Callable[[Frame], _ResultT | None],
-        timeout: float = DEFAULT_TIMEOUT_SECONDS,
+        timeout: float = POLL_TIMEOUT.total_seconds(),
     ) -> _ResultT | None:
         """Read until matcher returns a value."""
         connection = cast(Connection, self._connection)
@@ -230,7 +231,7 @@ class Session(TaskManager):
         status_label: str | None = None,
         error_message: str,
         retries: int = DEFAULT_RETRIES,
-        timeout: float = DEFAULT_TIMEOUT_SECONDS,
+        timeout: float = POLL_TIMEOUT.total_seconds(),
     ) -> _ResultT:
         """Send request and wait for a matching response with retries."""
         connection = cast(Connection, self._connection)
@@ -287,6 +288,6 @@ class Session(TaskManager):
 
 
 __all__ = (
-    "DEFAULT_INTERVAL_SECONDS",
+    "POLL_TIMEOUT",
     "Session",
 )

@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from collections import deque
 from collections.abc import Coroutine, Generator, Iterable
+from datetime import timedelta
 import logging
 import time
 from typing import Any, Final, NamedTuple
@@ -158,7 +159,7 @@ REQUIRED_KEYS: tuple[DataKey, ...] = (
     DataKey(ATTR_PASSWORD, FrameType.REQUEST_PASSWORD),
 )
 
-WAIT_FOR_SETUP_SECONDS: Final = 60.0
+SETUP_TIMEOUT: Final = timedelta(minutes=1)
 
 
 @device_handler(DeviceType.ECOMAX)
@@ -280,7 +281,7 @@ class EcoMAX(PhysicalDevice):
         """Request frames required to set up an ecoMAX entry."""
         _LOGGER.debug("Setting up device entry")
         try:
-            await self.wait_for(ATTR_SENSORS, timeout=WAIT_FOR_SETUP_SECONDS)
+            await self.wait_for(ATTR_SENSORS, timeout=SETUP_TIMEOUT.total_seconds())
             while self._setup_keys:
                 data_key = self._setup_keys[0]
                 if self._should_request_setup_key(data_key):
@@ -302,7 +303,7 @@ class EcoMAX(PhysicalDevice):
         except TimeoutError:
             _LOGGER.error(
                 "Could not setup device entry; no response from device for %u seconds",
-                WAIT_FOR_SETUP_SECONDS,
+                SETUP_TIMEOUT.total_seconds(),
             )
             await self.dispatch(ATTR_SETUP, False)
         finally:
