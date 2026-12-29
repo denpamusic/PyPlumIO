@@ -20,7 +20,6 @@ import pytest
 from pyplumio.const import ProductType, State
 from pyplumio.devices.ecomax import EcoMAX
 from pyplumio.parameters import Numeric
-from pyplumio.structures.network_info import NetworkInfo
 from pyplumio.structures.product_info import ATTR_PRODUCT, ProductInfo
 
 TESTDATA_DIR: Final = "testdata"
@@ -177,7 +176,7 @@ def skip_asyncio_sleep():
 @pytest.fixture(name="ecomax")
 async def fixture_ecomax() -> EcoMAX:
     """Return an ecoMAX object."""
-    ecomax = EcoMAX(asyncio.Queue(), network_info=NetworkInfo())
+    ecomax = EcoMAX(asyncio.Queue())
     product_info = ProductInfo(
         type=ProductType.ECOMAX_P,
         id=0,

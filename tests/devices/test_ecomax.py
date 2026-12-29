@@ -53,7 +53,6 @@ from pyplumio.frames.requests import (
     SetEcomaxServiceParameterRequest,
     SetScheduleRequest,
     SetThermostatParameterRequest,
-    StartMasterRequest,
 )
 from pyplumio.frames.responses import (
     EcomaxParametersResponse,
@@ -83,7 +82,6 @@ from pyplumio.structures.ecomax_parameters import (
 from pyplumio.structures.ecomax_service_parameters import ATTR_ECOMAX_SERVICE_PARAMETERS
 from pyplumio.structures.frame_versions import ATTR_FRAME_VERSIONS
 from pyplumio.structures.mixer_parameters import ATTR_MIXER_PARAMETERS
-from pyplumio.structures.network_info import ATTR_NETWORK_INFO, NetworkInfo
 from pyplumio.structures.product_info import ATTR_PRODUCT, ProductInfo
 from pyplumio.structures.regulator_data_schema import ATTR_REGDATA_SCHEMA
 from pyplumio.structures.schedules import (
@@ -130,21 +128,6 @@ async def _yield_to_event_loop() -> None:
     future: asyncio.Future[None] = loop.create_future()
     loop.call_soon(future.set_result, None)
     await future
-
-
-@patch("asyncio.Queue.put_nowait")
-@patch("pyplumio.devices.PhysicalDevice.handle_frame")
-@patch("pyplumio.frames.Request.create_response", return_value=Mock(spec=Response))
-async def test_ecomax_handle_frame(
-    mock_response, mock_handle_frame, mock_put_nowait, ecomax: EcoMAX
-) -> None:
-    """Test ecoMAX frame handling."""
-    request = Request()
-    ecomax.handle_frame(request)
-    args = mock_response.call_args[1]
-    assert isinstance(args["data"][ATTR_NETWORK_INFO], NetworkInfo)
-    mock_put_nowait.assert_called_once_with(mock_response.return_value)
-    mock_handle_frame.assert_called_once_with(request)
 
 
 @pytest.mark.parametrize(
@@ -492,7 +475,7 @@ async def test_ecomax_setup_disconnected(
 async def test_ecomax_reconnect_resumes_setup() -> None:
     """Test reconnecting after mid-setup disconnect resumes remaining keys."""
     protocol = AsyncProtocol()
-    ecomax = EcoMAX(protocol._write_queue, NetworkInfo())
+    ecomax = EcoMAX(protocol._write_queue)
     await ecomax.dispatch(ATTR_SENSORS, {ATTR_STATE: DeviceState.WORKING})
     await ecomax.dispatch(
         ATTR_PRODUCT,
@@ -554,7 +537,7 @@ async def test_ecomax_reconnect_resumes_setup() -> None:
         await ecomax.wait_until_done()
 
         # Transport reconnect alone does not mark device connected or resume setup.
-        assert isinstance(protocol._write_queue.get_nowait(), StartMasterRequest)
+        assert protocol._write_queue.empty()
         assert ecomax.get_nowait(ATTR_CONNECTED) is False
         assert ecomax.get_nowait(ATTR_SETUP) is None
         assert calls == []
@@ -921,7 +904,7 @@ async def test_ecomax_parameters_concurrent_burst_before_product_info(
     service_first: bool,
 ) -> None:
     """Test burst precedence with cold cache and delayed product info."""
-    fresh_ecomax = EcoMAX(asyncio.Queue(), network_info=NetworkInfo())
+    fresh_ecomax = EcoMAX(asyncio.Queue())
     product_info = ProductInfo(
         type=ProductType.ECOMAX_P,
         id=0,
