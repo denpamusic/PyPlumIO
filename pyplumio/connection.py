@@ -133,7 +133,7 @@ class Connection(ABC, TaskManager):
     async def close(self) -> None:
         """Close the connection."""
         self.cancel_tasks()
-        await self.protocol.shutdown()
+        await self._protocol.shutdown()
         self._last_connect = None
 
     @asynccontextmanager
@@ -141,10 +141,10 @@ class Connection(ABC, TaskManager):
         self, name: str, timeout: float | None = None
     ) -> AsyncGenerator[PhysicalDevice]:
         """Get the device in context manager."""
-        if not isinstance(self.protocol, AsyncProtocol):
+        if not isinstance(self._protocol, AsyncProtocol):
             raise NotImplementedError
 
-        yield await self.protocol.get(name, timeout=timeout)
+        yield await self._protocol.get(name, timeout=timeout)
 
     @property
     def protocol(self) -> Protocol:
