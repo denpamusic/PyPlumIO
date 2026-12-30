@@ -16,6 +16,7 @@ from pyplumio.structures import StructureDecoder
 ATTR_ALERTS: Final = "alerts"
 ATTR_TOTAL_ALERTS: Final = "total_alerts"
 
+DEFAULT_DATETIME: Final = datetime(1970, 1, 1)
 MAX_UINT32: Final = 0xFFFFFFFF
 
 
@@ -52,7 +53,10 @@ def seconds_to_datetime(timestamp: int) -> datetime:
             timestamp -= value * seconds
             yield name, value + offset
 
-    return datetime(**dict(datetime_kwargs(timestamp)))
+    with suppress(ValueError):
+        return datetime(**dict(datetime_kwargs(timestamp)))
+
+    return DEFAULT_DATETIME
 
 
 @dataclass(slots=True)
