@@ -27,7 +27,7 @@ from pyplumio.devices.mixer import Mixer
 from pyplumio.devices.thermostat import Thermostat
 from pyplumio.exceptions import RequestError
 from pyplumio.filters import on_change
-from pyplumio.frames import Frame, Request
+from pyplumio.frames import Frame
 from pyplumio.helpers.event_manager import event_listener
 from pyplumio.parameters import ParameterValues
 from pyplumio.parameters.ecomax import (
@@ -49,7 +49,6 @@ from pyplumio.structures.ecomax_parameters import (
 )
 from pyplumio.structures.ecomax_service_parameters import ATTR_ECOMAX_SERVICE_PARAMETERS
 from pyplumio.structures.mixer_parameters import ATTR_MIXER_PARAMETERS
-from pyplumio.structures.network_info import ATTR_NETWORK_INFO, NetworkInfo
 from pyplumio.structures.product_info import ATTR_PRODUCT
 from pyplumio.structures.regulator_data_schema import ATTR_REGDATA_SCHEMA
 from pyplumio.structures.schedules import (
@@ -173,11 +172,9 @@ class EcoMAX(PhysicalDevice):
     _setup_keys: deque[DataKey]
     _setup_task: asyncio.Task | None
 
-    def __init__(
-        self, write_queue: asyncio.Queue[Frame], network_info: NetworkInfo
-    ) -> None:
+    def __init__(self, write_queue: asyncio.Queue[Frame]) -> None:
         """Initialize a new ecoMAX controller."""
-        super().__init__(write_queue, network_info)
+        super().__init__(write_queue)
         self._fuel_meter = _FuelMeter()
         self._parameters_lock = asyncio.Lock()
         self._setup_keys = deque(REQUIRED_KEYS)
@@ -186,17 +183,6 @@ class EcoMAX(PhysicalDevice):
     def reset_fuel_meter(self) -> None:
         """Reset the fuel meter baseline."""
         self._fuel_meter.reset()
-
-    def handle_frame(self, frame: Frame) -> None:
-        """Handle frame received from the ecoMAX device."""
-        if isinstance(frame, Request) and (
-            response := frame.create_response(
-                data={ATTR_NETWORK_INFO: self._network_info}
-            )
-        ):
-            self.queue_send(response)
-
-        super().handle_frame(frame)
 
     def _mixers(self, indexes: Iterable[int]) -> Generator[Mixer]:
         """Iterate through indexes and yield a Mixer instance.

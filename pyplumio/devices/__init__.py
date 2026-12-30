@@ -16,7 +16,6 @@ from pyplumio.frames import Frame, Request, is_known_frame_type
 from pyplumio.helpers.event_manager import EventManager, event_listener
 from pyplumio.parameters import Numeric, Parameter
 from pyplumio.structures.frame_versions import ATTR_FRAME_VERSIONS
-from pyplumio.structures.network_info import NetworkInfo
 from pyplumio.utils import create_instance, to_camelcase
 
 _LOGGER = logging.getLogger(__name__)
@@ -134,19 +133,15 @@ class PhysicalDevice(Device, ABC):
     logical devices associated with them via parent property.
     """
 
-    __slots__ = ("_network_info", "_frame_versions")
+    __slots__ = ("_frame_versions",)
 
     address: ClassVar[int]
 
-    _network_info: NetworkInfo
     _frame_versions: dict[int, int]
 
-    def __init__(
-        self, write_queue: asyncio.Queue[Frame], network_info: NetworkInfo
-    ) -> None:
+    def __init__(self, write_queue: asyncio.Queue[Frame]) -> None:
         """Initialize a new physical device."""
         super().__init__(write_queue)
-        self._network_info = network_info
         self._frame_versions = {}
 
     @event_listener(filter=on_change)

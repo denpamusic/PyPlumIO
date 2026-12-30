@@ -39,13 +39,15 @@ Frame structure
 Communication
 -------------
 
-The controller constantly sends out :ref:`ProgramVersion[frame_type=64]<ProgramVersion>` and
-:ref:`CheckDevice[frame_type=48]<CheckDevice>` requests to every known device on the
-network and broadcasts :ref:`RegulatorData[frame_type=8]<RegulatorData>` message,
-that contains basic controller data.
+The controller acts as the bus master: it sends unicast
+:ref:`ProgramVersion[frame_type=64]<ProgramVersion>` and
+:ref:`CheckDevice[frame_type=48]<CheckDevice>` requests to each polled
+device on the network (such as ecoNET **0x56**) and broadcasts
+:ref:`RegulatorData[frame_type=8]<RegulatorData>` messages containing
+basic controller data.
 
-Initial exchange between ecoMAX controller (EM) and
-PyPlumIO library (PIO) can be illustrated with following diagram:
+Initial exchange between ecoMAX controller (EM) and PyPlumIO library
+(PIO) when idle can be illustrated with the following diagram:
 
 +----------+---+-----------+-----------------------------------------------+-------------------------------+
 | Sender   |   | Receiver  | Frame                                         | Description                   |
@@ -130,13 +132,27 @@ details.
      - Frame type 10
      - No such device on this bus, so no answer.
 
-A device can also send a request of its own while the line is silent.
-The controller answers with the next frame it sends, about 125 ms
-after the request, and the rest of the round moves back by one place.
+A unicast :ref:`CheckDeviceRequest<CheckDevice>` (**0x30**, frame type
+48) addressed to **0x56** acts as PyPlumIO's poll token for that round.
+When PyPlumIO receives it, it immediately sends **one** queued outgoing
+request in that slot if any is pending; when its outgoing queue is
+empty, it replies with :ref:`DeviceAvailableResponse<CheckDevice>`
+(**0xB0**, frame type 176) carrying network information so the
+controller keeps seeing ecoNET as online.
 
-A frame sent right after the controller has addressed another device
-falls into the turn of that device. It can collide with the answer,
-and this controller left most of such frames unanswered.
+Other controller-initiated unicast requests expecting a dedicated
+response (such as :ref:`ProgramVersionRequest<ProgramVersion>`,
+**0x40**, frame type 64) are answered immediately with their
+corresponding response rather than waiting behind queued outgoing
+requests.
+
+Broadcast messages (:ref:`RegulatorDataMessage<RegulatorData>`,
+:ref:`SensorDataMessage<SensorData>`), ordinary responses, and frames
+addressed to other devices do not grant a transmit slot, and PyPlumIO
+does not send an unsolicited :ref:`StartMaster<StartMaster>` request on
+connect. Transmitting outside **0x56**'s assigned poll slot can fall
+into another device's turn, collide on the RS-485 line, or be left
+unanswered by the controller.
 
 This controller broadcasts its acknowledgement of a parameter change
 (seen for frame types 180 and 240) without any data, so the frame

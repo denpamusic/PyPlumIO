@@ -10,10 +10,13 @@ import pytest
 from pyplumio.const import ATTR_CONNECTED, DeviceType
 from pyplumio.devices import Device, PhysicalDevice
 from pyplumio.exceptions import ProtocolError
-from pyplumio.frames import Request, Response
-from pyplumio.frames.requests import ProgramVersionRequest
+from pyplumio.frames import Frame, Request, Response
+from pyplumio.frames.messages import RegulatorDataMessage
+from pyplumio.frames.requests import CheckDeviceRequest, ProgramVersionRequest
+from pyplumio.frames.responses import DeviceAvailableResponse, ProgramVersionResponse
 from pyplumio.protocol import NEVER, AsyncProtocol, DummyProtocol, Statistics
 from pyplumio.stream import FrameReader, FrameWriter
+from pyplumio.structures.network_info import ATTR_NETWORK_INFO
 
 
 @pytest.fixture(name="skip_asyncio_create_task", autouse=True)
@@ -71,6 +74,9 @@ class TestDummyProtocol:
 
 request = Request()
 response = Response(sender=DeviceType.ECOMAX)
+check_device_request = CheckDeviceRequest(
+    recipient=DeviceType.ECONET, sender=DeviceType.ECOMAX
+)
 
 
 class TestAsyncProtocol:
@@ -80,15 +86,11 @@ class TestAsyncProtocol:
     @patch("pyplumio.protocol.FrameWriter", autospec=True)
     @patch("pyplumio.protocol.AsyncProtocol.frame_handler", new_callable=Mock)
     @patch("pyplumio.protocol.Statistics.reset_transfer_statistics")
-    @patch("pyplumio.protocol.StartMasterRequest")
-    @patch("asyncio.Queue.put_nowait")
     @patch("asyncio.create_task")
     @pytest.mark.usefixtures("frozen_time")
     async def test_connection_established(
         self,
         mock_create_task,
-        mock_put_nowait,
-        mock_start_master_request,
         mock_reset_transfer_statistics,
         mock_frame_handler,
         mock_frame_writer,
@@ -114,10 +116,9 @@ class TestAsyncProtocol:
             mock_frame_handler.return_value, name="frame_handler_task"
         )
 
-        # Test devices are not marked connected before receiving a frame.
+        # Test devices are not marked connected and nothing is queued upfront.
         mock_physical_device.dispatch_nowait.assert_not_called()
-        mock_put_nowait.assert_called_once_with(mock_start_master_request.return_value)
-        mock_start_master_request.assert_called_once_with(recipient=DeviceType.ECOMAX)
+        assert protocol._write_queue.empty()
 
         # Test statistics was updated.
         mock_reset_transfer_statistics.assert_called_once()
@@ -210,15 +211,13 @@ class TestAsyncProtocol:
         mock_task_done.assert_called_once()
 
     @pytest.fixture(name="statistics")
-    @patch("asyncio.Queue.empty", side_effect=(False, True, True, True, True))
-    @patch("asyncio.Queue.get_nowait", side_effect=(request,))
     @patch("asyncio.Queue.task_done")
     @patch("asyncio.create_task")
     @patch("pyplumio.protocol.AsyncProtocol.connection_lost", new_callable=Mock)
     @patch("pyplumio.protocol.FrameWriter.write")
     @patch(
         "pyplumio.protocol.FrameReader.read",
-        side_effect=(response, response, ProtocolError, Exception, OSError),
+        side_effect=(check_device_request, response, ProtocolError, Exception, OSError),
     )
     @patch("pyplumio.devices.ecomax.EcoMAX.on_event_connected")
     @patch(
@@ -235,12 +234,11 @@ class TestAsyncProtocol:
         mock_connection_lost,
         mock_create_task,
         mock_task_done,
-        mock_get_nowait,
-        mock_empty,
         caplog,
     ) -> Statistics:
         """Test frame handler and return statistics."""
         protocol = AsyncProtocol()
+        protocol._write_queue.put_nowait(request)
         mock_reader = AsyncMock(spec=asyncio.StreamReader, autospec=True)
         mock_writer = AsyncMock(spec=asyncio.StreamWriter, autospec=True)
         protocol.connected.set()
@@ -257,11 +255,10 @@ class TestAsyncProtocol:
                 reader=FrameReader(mock_reader), writer=FrameWriter(mock_writer)
             )
 
-        # Test write.
+        # Test write (sent once on CheckDeviceRequest, not on Response).
         mock_task_done.assert_called_once()
-        mock_get_nowait.assert_called_once()
         mock_write.assert_awaited_once_with(request)
-        assert mock_empty.call_count == 5
+        assert protocol._write_queue.empty()
 
         # Test read and device creation.
         assert mock_read.await_count == 5
@@ -337,32 +334,36 @@ class TestAsyncProtocol:
 
     @patch("asyncio.create_task")
     @patch("pyplumio.protocol.AsyncProtocol.connection_lost", new_callable=Mock)
-    @patch("pyplumio.protocol.FrameReader.read", side_effect=(None, response, OSError))
+    @patch(
+        "pyplumio.protocol.FrameReader.read",
+        side_effect=(
+            None,
+            RegulatorDataMessage(recipient=DeviceType.ALL, sender=DeviceType.ECOMAX),
+            Response(recipient=DeviceType.ECONET, sender=DeviceType.ECOMAX),
+            check_device_request,
+            check_device_request,
+            check_device_request,
+            OSError,
+        ),
+    )
     @patch("pyplumio.devices.ecomax.EcoMAX.on_event_connected", new_callable=AsyncMock)
-    async def test_frame_handler_holds_writes_out_of_turn(
+    async def test_frame_handler_poll_token_turn_taking(
         self,
         mock_on_event_connected,
         mock_read,
         mock_connection_lost,
         mock_create_task,
     ) -> None:
-        """Test that frame handler doesn't write out of turn.
-
-        The reader returns None for a frame addressed to another device.
-        On a bus, such a frame starts the turn of that device, and
-        a frame written right after it may collide with the answer or
-        go unanswered. The handler must hold its frames until it reads
-        a frame meant for this device or for everyone.
-        """
+        """Test that queued frames drain one per CheckDeviceRequest poll."""
         protocol = AsyncProtocol()
         protocol.connected.set()
         first_request = Request()
         second_request = Request()
         protocol._write_queue.put_nowait(first_request)
         protocol._write_queue.put_nowait(second_request)
-        written: list[tuple[Request, int]] = []
+        written: list[tuple[Frame, int]] = []
 
-        async def write(frame: Request) -> None:
+        async def write(frame: Frame) -> None:
             """Note the frame and the number of frames read before it."""
             written.append((frame, mock_read.await_count))
 
@@ -372,12 +373,93 @@ class TestAsyncProtocol:
                 writer=FrameWriter(AsyncMock(spec=asyncio.StreamWriter)),
             )
 
-        # Nothing was read before the first frame, so it's sent at once.
-        # The second one has to wait until the frame for another device
-        # is followed by a frame for this one.
-        assert [reads for _, reads in written] == [0, 2]
+        assert [reads for _, reads in written] == [4, 5, 6]
         assert written[0][0] is first_request
         assert written[1][0] is second_request
+        assert isinstance(written[2][0], DeviceAvailableResponse)
+        assert written[2][0].recipient == DeviceType.ECOMAX
+        assert written[2][0].data[ATTR_NETWORK_INFO] is protocol.network_info
+
+    @patch("asyncio.create_task")
+    @patch("pyplumio.protocol.AsyncProtocol.connection_lost", new_callable=Mock)
+    @patch(
+        "pyplumio.protocol.FrameReader.read",
+        side_effect=(
+            ProgramVersionRequest(
+                recipient=DeviceType.ECONET, sender=DeviceType.ECOMAX
+            ),
+            check_device_request,
+            OSError,
+        ),
+    )
+    @patch("pyplumio.devices.ecomax.EcoMAX.on_event_connected", new_callable=AsyncMock)
+    async def test_frame_handler_immediate_reply_for_non_poll_request(
+        self,
+        mock_on_event_connected,
+        mock_read,
+        mock_connection_lost,
+        mock_create_task,
+    ) -> None:
+        """Test that non-poll unicast requests are replied to immediately."""
+        protocol = AsyncProtocol()
+        protocol.connected.set()
+        queued_request = Request()
+        protocol._write_queue.put_nowait(queued_request)
+        written: list[tuple[Frame, int]] = []
+
+        async def write(frame: Frame) -> None:
+            """Note the frame and the number of frames read before it."""
+            written.append((frame, mock_read.await_count))
+
+        with patch("pyplumio.protocol.FrameWriter.write", side_effect=write):
+            await protocol.frame_handler(
+                reader=FrameReader(AsyncMock(spec=asyncio.StreamReader)),
+                writer=FrameWriter(AsyncMock(spec=asyncio.StreamWriter)),
+            )
+
+        assert [reads for _, reads in written] == [1, 2]
+        assert isinstance(written[0][0], ProgramVersionResponse)
+        assert written[0][0].recipient == DeviceType.ECOMAX
+        assert written[1][0] is queued_request
+
+    @patch("asyncio.create_task")
+    @patch("pyplumio.protocol.AsyncProtocol.connection_lost", new_callable=Mock)
+    @patch(
+        "pyplumio.protocol.FrameReader.read",
+        side_effect=(
+            CheckDeviceRequest(recipient=DeviceType.ALL, sender=DeviceType.ECOMAX),
+            Request(recipient=DeviceType.ECONET, sender=DeviceType.ECOMAX),
+            OSError,
+        ),
+    )
+    @patch("pyplumio.devices.ecomax.EcoMAX.on_event_connected", new_callable=AsyncMock)
+    async def test_frame_handler_ignores_broadcast_and_responseless_requests(
+        self,
+        mock_on_event_connected,
+        mock_read,
+        mock_connection_lost,
+        mock_create_task,
+    ) -> None:
+        """Test that broadcast and response-less requests emit no reply."""
+        protocol = AsyncProtocol()
+        protocol.connected.set()
+        queued_request = Request()
+        protocol._write_queue.put_nowait(queued_request)
+        written: list[Frame] = []
+
+        async def write(frame: Frame) -> None:
+            """Record any written frame."""
+            written.append(frame)
+
+        with patch("pyplumio.protocol.FrameWriter.write", side_effect=write):
+            await protocol.frame_handler(
+                reader=FrameReader(AsyncMock(spec=asyncio.StreamReader)),
+                writer=FrameWriter(AsyncMock(spec=asyncio.StreamWriter)),
+            )
+
+        assert written == []
+        assert protocol._write_queue.qsize() == 1
+        assert protocol._write_queue.get_nowait() is queued_request
 
     @pytest.mark.usefixtures("frozen_time")
     async def test_statistics(self, statistics: Statistics) -> None:

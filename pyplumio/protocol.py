@@ -14,12 +14,13 @@ from typing import Any, Final, Literal, TypeAlias
 from pyplumio.const import ATTR_CONNECTED, DeviceType
 from pyplumio.devices import PhysicalDevice
 from pyplumio.exceptions import ProtocolError
-from pyplumio.frames import Frame
-from pyplumio.frames.requests import StartMasterRequest
+from pyplumio.frames import Frame, Request
+from pyplumio.frames.requests import CheckDeviceRequest
 from pyplumio.helpers.async_cache import acache
 from pyplumio.helpers.event_manager import EventManager
 from pyplumio.stream import FrameReader, FrameWriter
 from pyplumio.structures.network_info import (
+    ATTR_NETWORK_INFO,
     EthernetParameters,
     NetworkInfo,
     WirelessParameters,
@@ -195,14 +196,22 @@ class AsyncProtocol(Protocol, EventManager[PhysicalDevice]):
     write queue.
 
     The frame handler processes frames in both directions:
-    - Sends frames from the write queue to the device via frame writer
+
     - Reads incoming frames via frame reader and processes them
+    - Replies immediately to unicast requests addressed to
+      ``DeviceType.ECONET``
 
-    A frame is sent only right after reading a frame addressed to this
-    device or to all devices. A frame addressed to another device
-    starts the turn of that device on the bus.
+    Outgoing queued frames in ``_write_queue`` are sent one at a time in
+    response to a unicast ``CheckDeviceRequest`` addressed to
+    ``DeviceType.ECONET``. When ``_write_queue`` is empty,
+    ``DeviceAvailableResponse`` (carrying network info) is sent instead.
 
-    Each received frame is passed to appropriate device handler for
+    Other controller-initiated unicast ``Request`` frames (such as
+    ``ProgramVersionRequest``) are answered immediately with their
+    corresponding response without going through ``_write_queue``.
+    Broadcasts and responses do not grant a transmit slot.
+
+    Each received frame is passed to the appropriate device handler for
     further processing.
     """
 
@@ -230,7 +239,6 @@ class AsyncProtocol(Protocol, EventManager[PhysicalDevice]):
         """Start frame producer and consumers."""
         self.reader = FrameReader(reader)
         self.writer = FrameWriter(writer)
-        self._write_queue.put_nowait(StartMasterRequest(recipient=DeviceType.ECOMAX))
         self.create_task(
             self.frame_handler(reader=self.reader, writer=self.writer),
             name="frame_handler_task",
@@ -280,25 +288,13 @@ class AsyncProtocol(Protocol, EventManager[PhysicalDevice]):
     async def frame_handler(self, reader: FrameReader, writer: FrameWriter) -> None:
         """Handle frame reads and writes."""
         await self.connected.wait()
-        # A frame addressed to another device gives the floor to that
-        # device, and the controller may not serve other frames then.
-        has_floor = True
         while self.connected.is_set():
             try:
-                frame: Frame | None
-
-                # Handle pending writes.
-                if not self._write_queue.empty() and has_floor:
-                    frame = self._write_queue.get_nowait()
-                    await writer.write(frame)
-                    self._write_queue.task_done()
-                    self.statistics.update_sent(frame)
-
-                # Read and process frame.
-                has_floor = False
                 if frame := await reader.read():
-                    has_floor = True
                     self.statistics.update_received(frame)
+                    if isinstance(frame, Request):
+                        await self._send_reply(frame, writer)
+
                     device = await self._get_device_entry(frame.sender)
                     device.handle_frame(frame)
                     # Mark device as connected on first frame.
@@ -315,13 +311,30 @@ class AsyncProtocol(Protocol, EventManager[PhysicalDevice]):
             except Exception:
                 _LOGGER.exception("Unexpected exception")
 
+    async def _send_reply(self, request: Request, writer: FrameWriter) -> None:
+        """Reply to the controller's request."""
+        if request.recipient != DeviceType.ECONET:
+            # Ignore broadcast requests.
+            return
+
+        frame: Frame | None
+        if isinstance(request, CheckDeviceRequest) and not self._write_queue.empty():
+            frame = self._write_queue.get_nowait()
+            self._write_queue.task_done()
+        else:
+            frame = request.create_response(
+                data={ATTR_NETWORK_INFO: self._network_info}
+            )
+
+        if frame is not None:
+            await writer.write(frame)
+            self.statistics.update_sent(frame)
+
     @acache
     async def _get_device_entry(self, device_type: DeviceType) -> PhysicalDevice:
         """Return the device entry."""
         name = device_type.name.lower()
-        device = await PhysicalDevice.create(
-            device_type, write_queue=self._write_queue, network_info=self._network_info
-        )
+        device = await PhysicalDevice.create(device_type, write_queue=self._write_queue)
         await self.dispatch(name, device)
         self.statistics.update_devices(device)
         return device

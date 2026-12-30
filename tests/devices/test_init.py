@@ -16,7 +16,6 @@ from pyplumio.frames import Response
 from pyplumio.frames.messages import SensorDataMessage
 from pyplumio.parameters import Parameter
 from pyplumio.structures.frame_versions import ATTR_FRAME_VERSIONS
-from pyplumio.structures.network_info import NetworkInfo
 from tests.conftest import RAISES
 
 
@@ -97,7 +96,7 @@ class DummyPhysicalDevice(PhysicalDevice):
 @pytest.fixture(name="physical_device")
 def fixture_physical_device() -> PhysicalDevice:
     """Return a PhysicalDevice object."""
-    return DummyPhysicalDevice(asyncio.Queue(), NetworkInfo())
+    return DummyPhysicalDevice(asyncio.Queue())
 
 
 class TestPhysicalDevice:
@@ -219,7 +218,5 @@ class TestPhysicalDevice:
     async def test_device_handler(self) -> None:
         """Test device handler decorator."""
         wrapper = device_handler(DeviceType.ECOMAX)
-        device = wrapper(PhysicalDevice)(
-            write_queue=asyncio.Queue(), network_info=NetworkInfo()
-        )
+        device = wrapper(PhysicalDevice)(write_queue=asyncio.Queue())
         assert device.address == DeviceType.ECOMAX

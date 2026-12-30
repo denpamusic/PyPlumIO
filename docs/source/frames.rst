@@ -14,7 +14,10 @@ Request
 StartMaster
 -----------
 
-Start the ecoMAX controller transmission.
+Start the ecoMAX controller transmission. In normal operation the ecoMAX
+controller is already the bus master and polls devices continuously;
+this request is only needed to resume bus transmission after
+:ref:`StopMaster<StopMaster>`.
 
 Request
 ^^^^^^^
@@ -24,10 +27,13 @@ Request
 CheckDevice
 -----------
 
-Check if device is available. This frame is being broadcasted by the ecoMAX
-controller to all connected devices.
+Check if a device is available and grant it a transmit slot. The ecoMAX
+controller sends this request unicast to each polled device (such as
+ecoNET **0x56**) once per polling round.
 
-The response to this request can contain the network parameters as
+When PyPlumIO has an outgoing request queued, it uses this slot to send
+one queued request; when idle, it replies with
+``DeviceAvailableResponse`` containing the network parameters as
 represented by the following dataclass:
 
 .. autoclass:: pyplumio.structures.network_info.NetworkInfo
