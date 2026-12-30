@@ -10,7 +10,7 @@ from typing import Final, NamedTuple, SupportsIndex
 
 from pyplumio.const import DeviceType
 from pyplumio.devices import is_known_device_type
-from pyplumio.exceptions import ChecksumError, ReadError, UnknownDeviceError
+from pyplumio.exceptions import ChecksumError, ReadError
 from pyplumio.frames import (
     BCC_INDEX,
     DELIMITER_SIZE,
@@ -222,7 +222,8 @@ class FrameReader:
             return None
 
         if not is_known_device_type(sender):
-            raise UnknownDeviceError(f"Unknown sender type ({sender})")
+            _LOGGER.debug("Skipping frame from unsupported sender (%s)", sender)
+            return None
 
         payload_bytes = frame_bytes[HEADER_SIZE:BCC_INDEX]
         frame = await Frame.create(

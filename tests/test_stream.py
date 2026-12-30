@@ -10,7 +10,7 @@ from unittest.mock import AsyncMock, call, patch
 import pytest
 
 from pyplumio.const import DeviceType, FrameType
-from pyplumio.exceptions import ChecksumError, ReadError, UnknownDeviceError
+from pyplumio.exceptions import ChecksumError, ReadError
 from pyplumio.frames import ECONET_TYPE, ECONET_VERSION
 from pyplumio.frames.requests import EcomaxParametersRequest, ProgramVersionRequest
 from pyplumio.stream import (
@@ -530,17 +530,31 @@ class TestFrameReader:
         assert result is None
         mock_read.assert_awaited_once_with(MAX_FRAME_LENGTH)
 
-    @patch(
-        "asyncio.StreamReader.read",
-        return_value=b"\x68\x0a\x00\x00\x10\x30\x05\x01\x46\x16",
+    @pytest.mark.parametrize(
+        ("frame_bytes", "sender"),
+        [
+            (b"\x68\x0a\x00\x00\x10\x30\x05\x01\x46\x16", 16),
+            (b"\x68\x0a\x00\x00\x50\x30\x05\x01\x06\x16", 80),
+        ],
     )
-    async def test_unknown_sender(self, mock_read, frame_reader: FrameReader) -> None:
-        """Test unknown sender.
+    async def test_unknown_sender(
+        self,
+        frame_bytes: bytes,
+        sender: int,
+        frame_reader: FrameReader,
+        caplog,
+    ) -> None:
+        """Test unsupported sender.
 
-        Verifies that an UnknownDeviceError is raised when the sender
-        address in the frame does not match any known device types.
+        Verifies that the reader logs a debug message and returns None
+        when the sender address does not match any supported device type.
         """
-        with pytest.raises(UnknownDeviceError, match="Unknown sender"):
-            await frame_reader.read()
+        with (
+            patch("asyncio.StreamReader.read", return_value=frame_bytes) as mock_read,
+            caplog.at_level(logging.DEBUG),
+        ):
+            result = await frame_reader.read()
 
+        assert result is None
+        assert f"Skipping frame from unsupported sender ({sender})" in caplog.text
         mock_read.assert_awaited_once_with(MAX_FRAME_LENGTH)
