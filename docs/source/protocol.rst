@@ -148,9 +148,8 @@ requests.
 
 Broadcast messages (:ref:`RegulatorDataMessage<RegulatorData>`,
 :ref:`SensorDataMessage<SensorData>`), ordinary responses, and frames
-addressed to other devices do not grant a transmit slot, and PyPlumIO
-does not send an unsolicited :ref:`StartMaster<StartMaster>` request on
-connect. Transmitting outside **0x56**'s assigned poll slot can fall
+addressed to other devices do not grant a transmit slot.
+Transmitting outside **0x56**'s assigned poll slot can fall
 into another device's turn, collide on the RS-485 line, or be left
 unanswered by the controller.
 
