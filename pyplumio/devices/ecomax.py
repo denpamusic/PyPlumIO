@@ -48,6 +48,7 @@ from pyplumio.structures.ecomax_parameters import (
     ATTR_ECOMAX_PARAMETERS,
 )
 from pyplumio.structures.ecomax_service_parameters import ATTR_ECOMAX_SERVICE_PARAMETERS
+from pyplumio.structures.frame_versions import ATTR_FRAME_VERSIONS
 from pyplumio.structures.mixer_parameters import ATTR_MIXER_PARAMETERS
 from pyplumio.structures.product_info import ATTR_PRODUCT
 from pyplumio.structures.regulator_data_schema import ATTR_REGDATA_SCHEMA
@@ -165,10 +166,17 @@ SETUP_TIMEOUT: Final = timedelta(minutes=1)
 class EcoMAX(PhysicalDevice):
     """Represents an ecoMAX controller."""
 
-    __slots__ = ("_fuel_meter", "_parameters_lock", "_setup_keys", "_setup_task")
+    __slots__ = (
+        "_fuel_meter",
+        "_parameters_lock",
+        "_sensor_frame_types",
+        "_setup_keys",
+        "_setup_task",
+    )
 
     _fuel_meter: _FuelMeter
     _parameters_lock: asyncio.Lock
+    _sensor_frame_types: frozenset[int]
     _setup_keys: deque[DataKey]
     _setup_task: asyncio.Task | None
 
@@ -177,6 +185,7 @@ class EcoMAX(PhysicalDevice):
         super().__init__(write_queue)
         self._fuel_meter = _FuelMeter()
         self._parameters_lock = asyncio.Lock()
+        self._sensor_frame_types = frozenset()
         self._setup_keys = deque(REQUIRED_KEYS)
         self._setup_task = None
 
@@ -442,6 +451,16 @@ class EcoMAX(PhysicalDevice):
         return False
 
     @event_listener
+    async def on_event_regdata_frame_versions(self, versions: dict[int, int]) -> None:
+        """Forward regulator data frame versions not provided by sensor data."""
+        if versions := {
+            frame_type: version
+            for frame_type, version in versions.items()
+            if frame_type not in self._sensor_frame_types
+        }:
+            await self.dispatch(ATTR_FRAME_VERSIONS, versions)
+
+    @event_listener
     async def on_event_schedule_parameters(
         self, parameters: list[tuple[int, ParameterValues]]
     ) -> bool:
@@ -470,6 +489,9 @@ class EcoMAX(PhysicalDevice):
     async def on_event_sensors(self, sensors: dict[str, Any]) -> bool:
         """Update ecoMAX sensors and dispatch the events."""
         _LOGGER.debug("Received device sensors")
+        if ATTR_FRAME_VERSIONS in sensors:
+            self._sensor_frame_types = frozenset(sensors[ATTR_FRAME_VERSIONS])
+
         await asyncio.gather(
             *(self.dispatch(name, value) for name, value in sensors.items())
         )

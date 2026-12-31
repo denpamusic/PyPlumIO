@@ -10,7 +10,7 @@
       "__bytearray__": true
     },
     "data": {
-      "frame_versions": {
+      "regdata_frame_versions": {
         "85": 0,
         "84": 0,
         "97": 359,
@@ -77,7 +77,7 @@
       "__bytearray__": true
     },
     "data": {
-      "frame_versions": {
+      "regdata_frame_versions": {
         "85": 0,
         "84": 0,
         "97": 359,

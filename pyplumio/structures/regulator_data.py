@@ -6,10 +6,14 @@ from typing import Any, Final
 
 from pyplumio.data_types import BitArray, DataType
 from pyplumio.structures import StructureDecoder
-from pyplumio.structures.frame_versions import FrameVersionsStructure
+from pyplumio.structures.frame_versions import (
+    ATTR_FRAME_VERSIONS,
+    FrameVersionsStructure,
+)
 from pyplumio.structures.regulator_data_schema import ATTR_REGDATA_SCHEMA
 
 ATTR_REGDATA: Final = "regdata"
+ATTR_REGDATA_FRAME_VERSIONS: Final = "regdata_frame_versions"
 
 REGDATA_VERSION: Final = "1.0"
 
@@ -43,9 +47,11 @@ class RegulatorDataStructure(StructureDecoder):
         regdata_version = f"{message[offset + 1]}.{message[offset]}"
         self._offset = offset
         if regdata_version == REGDATA_VERSION:
+            frame_versions: dict[str, Any] = {}
             frame_version_structure = FrameVersionsStructure(self.frame)
-            frame_version_structure.decode(message, data, self._offset + 2)
+            frame_version_structure.decode(message, frame_versions, self._offset + 2)
             self._offset = frame_version_structure.offset
+            data[ATTR_REGDATA_FRAME_VERSIONS] = frame_versions[ATTR_FRAME_VERSIONS]
             device = self.frame.handler
             schema: list[tuple[int, DataType]]
             if device and (schema := device.get_nowait(ATTR_REGDATA_SCHEMA, [])):
@@ -56,4 +62,9 @@ class RegulatorDataStructure(StructureDecoder):
                 }
 
 
-__all__ = ("ATTR_REGDATA", "REGDATA_VERSION", "RegulatorDataStructure")
+__all__ = (
+    "ATTR_REGDATA",
+    "ATTR_REGDATA_FRAME_VERSIONS",
+    "REGDATA_VERSION",
+    "RegulatorDataStructure",
+)

@@ -83,6 +83,7 @@ from pyplumio.structures.ecomax_service_parameters import ATTR_ECOMAX_SERVICE_PA
 from pyplumio.structures.frame_versions import ATTR_FRAME_VERSIONS
 from pyplumio.structures.mixer_parameters import ATTR_MIXER_PARAMETERS
 from pyplumio.structures.product_info import ATTR_PRODUCT, ProductInfo
+from pyplumio.structures.regulator_data import ATTR_REGDATA_FRAME_VERSIONS
 from pyplumio.structures.regulator_data_schema import ATTR_REGDATA_SCHEMA
 from pyplumio.structures.schedules import (
     ATTR_SCHEDULE_PARAMETER,
@@ -181,7 +182,6 @@ async def test_frame_versions_tracker(
     await ecomax.wait_until_done()
     frame_versions_2 = ecomax.get_nowait(ATTR_FRAME_VERSIONS)
     assert frame_versions_2 == {
-        frame_type: 2,
         FrameType.REQUEST_REGULATOR_DATA_SCHEMA: 0,
         84: 0,
         FrameType.REQUEST_ECOMAX_SERVICE_PARAMETERS: 359,
@@ -189,6 +189,53 @@ async def test_frame_versions_tracker(
         FrameType.REQUEST_SCHEDULES: 1,
         100: 1,
         FrameType.REQUEST_PROGRAM_VERSION: 0,
+        frame_type: 2,
+    }
+
+
+@patch("asyncio.Queue.put_nowait")
+async def test_regdata_frame_versions_skips_sensor_keys(
+    mock_put_nowait, ecomax: EcoMAX
+) -> None:
+    """Test that regdata frame versions ignore keys already provided by sensors."""
+    ecomax._setup_keys.clear()
+    ecomax.handle_frame(
+        SensorDataMessage(
+            data={ATTR_SENSORS: {ATTR_FRAME_VERSIONS: {FrameType.REQUEST_ALERTS: 1}}}
+        )
+    )
+    await ecomax.wait_until_done()
+    mock_put_nowait.assert_called_once_with(AlertsRequest(recipient=DeviceType.ECOMAX))
+
+    # Regdata containing only sensor-owned keys is ignored completely.
+    mock_put_nowait.reset_mock()
+    ecomax.handle_frame(
+        RegulatorDataMessage(
+            data={ATTR_REGDATA_FRAME_VERSIONS: {FrameType.REQUEST_ALERTS: 2}}
+        )
+    )
+    await ecomax.wait_until_done()
+    mock_put_nowait.assert_not_called()
+    assert ecomax.get_nowait(ATTR_FRAME_VERSIONS) == {FrameType.REQUEST_ALERTS: 1}
+
+    # Regdata with both overlapping and regdata-only keys forwards only the latter.
+    ecomax.handle_frame(
+        RegulatorDataMessage(
+            data={
+                ATTR_REGDATA_FRAME_VERSIONS: {
+                    FrameType.REQUEST_ALERTS: 3,
+                    FrameType.REQUEST_ECOMAX_SERVICE_PARAMETERS: 6,
+                }
+            }
+        )
+    )
+    await ecomax.wait_until_done()
+    mock_put_nowait.assert_called_once_with(
+        EcomaxServiceParametersRequest(recipient=DeviceType.ECOMAX)
+    )
+    assert ecomax.get_nowait(ATTR_FRAME_VERSIONS) == {
+        FrameType.REQUEST_ALERTS: 1,
+        FrameType.REQUEST_ECOMAX_SERVICE_PARAMETERS: 6,
     }
 
 
