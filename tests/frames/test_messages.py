@@ -8,9 +8,8 @@ from tests.conftest import json_test_data, load_json_parameters, load_json_test_
 from pyplumio.const import ATTR_SENSORS, DeviceState, ProductType
 from pyplumio.devices.ecomax import EcoMAX
 from pyplumio.frames.messages import RegulatorDataMessage, SensorDataMessage
-from pyplumio.structures.frame_versions import ATTR_FRAME_VERSIONS
 from pyplumio.structures.product_info import ATTR_PRODUCT, ProductInfo
-from pyplumio.structures.regulator_data import ATTR_REGDATA
+from pyplumio.structures.regulator_data import ATTR_REGDATA, ATTR_REGDATA_FRAME_VERSIONS
 from pyplumio.structures.sensor_data import ATTR_STATE
 
 
@@ -35,10 +34,13 @@ async def test_regulator_data_message(ecomax: EcoMAX, schema, regdata) -> None:
     ecomax.load_nowait(schema["data"])
     await ecomax.wait_until_done()
     if regdata["id"] == "unknown_regulator_data_version":
-        assert ATTR_FRAME_VERSIONS not in frame.data
+        assert ATTR_REGDATA_FRAME_VERSIONS not in frame.data
         assert ATTR_REGDATA not in frame.data
     else:
-        assert frame.data[ATTR_FRAME_VERSIONS] == regdata["data"][ATTR_FRAME_VERSIONS]
+        assert (
+            frame.data[ATTR_REGDATA_FRAME_VERSIONS]
+            == regdata["data"][ATTR_REGDATA_FRAME_VERSIONS]
+        )
         assert frame.data[ATTR_REGDATA] == regdata["data"][ATTR_REGDATA]
 
 
