@@ -3,6 +3,7 @@
 import asyncio
 from datetime import timedelta
 import logging
+import time
 from typing import Any, Final, cast
 from unittest.mock import AsyncMock, Mock, call, patch
 
@@ -31,6 +32,7 @@ from pyplumio.const import (
     State,
     UnitOfMeasurement,
 )
+from pyplumio.devices import _FrameVersion
 from pyplumio.devices.ecomax import (
     ATTR_FUEL_BURNED,
     ATTR_MIXERS,
@@ -173,7 +175,12 @@ async def test_frame_versions_tracker(
     ecomax.handle_frame(sensor_data)
     await ecomax.wait_until_done()
     ecomax._setup_keys.extend(REQUIRED_KEYS)
-    mock_put_nowait.assert_called_once_with(frame_request)
+    if frame_type in ecomax.update_cooldowns:
+        # The version recorded during setup started the cooldown,
+        # so the update is skipped for the frame on cooldown.
+        mock_put_nowait.assert_not_called()
+    else:
+        mock_put_nowait.assert_called_once_with(frame_request)
 
     # Test with multiple source frames (sensors from before + regdata).
     frame_versions_1 = ecomax.get_nowait(ATTR_FRAME_VERSIONS)
@@ -191,6 +198,46 @@ async def test_frame_versions_tracker(
         FrameType.REQUEST_PROGRAM_VERSION: 0,
         frame_type: 2,
     }
+
+
+@patch("asyncio.Queue.put_nowait")
+async def test_frame_versions_tracker_alerts_cooldown(
+    mock_put_nowait, ecomax: EcoMAX
+) -> None:
+    """Test frame version tracker with the alerts update cooldown."""
+    ecomax._setup_keys.clear()
+
+    def _alerts_frame_data(version: int) -> dict[str, Any]:
+        """Build sensor data with the given alerts frame version."""
+        return {
+            ATTR_SENSORS: {
+                ATTR_FRAME_VERSIONS: {FrameType.REQUEST_ALERTS: version},
+            }
+        }
+
+    sensor_data = SensorDataMessage(data=_alerts_frame_data(1))
+
+    # The first version change is requested.
+    ecomax.handle_frame(sensor_data)
+    await ecomax.wait_until_done()
+    mock_put_nowait.assert_called_once_with(AlertsRequest(recipient=DeviceType.ECOMAX))
+
+    # A newer version within the cooldown does not trigger a request.
+    mock_put_nowait.reset_mock()
+    sensor_data.data = _alerts_frame_data(2)
+    ecomax.handle_frame(sensor_data)
+    await ecomax.wait_until_done()
+    mock_put_nowait.assert_not_called()
+
+    # Once the cooldown expires, the newer version is requested.
+    ecomax._frame_versions[FrameType.REQUEST_ALERTS] = _FrameVersion(
+        version=1, updated_at=time.monotonic() - 61
+    )
+    mock_put_nowait.reset_mock()
+    sensor_data.data = _alerts_frame_data(3)
+    ecomax.handle_frame(sensor_data)
+    await ecomax.wait_until_done()
+    mock_put_nowait.assert_called_once_with(AlertsRequest(recipient=DeviceType.ECOMAX))
 
 
 @patch("asyncio.Queue.put_nowait")
