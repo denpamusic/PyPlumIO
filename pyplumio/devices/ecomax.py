@@ -174,6 +174,8 @@ class EcoMAX(PhysicalDevice):
         "_setup_task",
     )
 
+    update_cooldowns = {FrameType.REQUEST_ALERTS: timedelta(seconds=30)}
+
     _fuel_meter: _FuelMeter
     _parameters_lock: asyncio.Lock
     _sensor_frame_types: frozenset[int]
@@ -489,8 +491,8 @@ class EcoMAX(PhysicalDevice):
     async def on_event_sensors(self, sensors: dict[str, Any]) -> bool:
         """Update ecoMAX sensors and dispatch the events."""
         _LOGGER.debug("Received device sensors")
-        if ATTR_FRAME_VERSIONS in sensors:
-            self._sensor_frame_types = frozenset(sensors[ATTR_FRAME_VERSIONS])
+        if frame_versions := sensors.get(ATTR_FRAME_VERSIONS):
+            self._sensor_frame_types = frozenset(frame_versions)
 
         await asyncio.gather(
             *(self.dispatch(name, value) for name, value in sensors.items())

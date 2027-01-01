@@ -4,14 +4,15 @@ from __future__ import annotations
 
 from abc import ABC
 import asyncio
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
+from datetime import timedelta
 from functools import cache
 import logging
-from typing import Any, ClassVar, TypeVar
+import time
+from typing import Any, ClassVar, NamedTuple, TypeVar
 
 from pyplumio.const import ATTR_FRAME_ERRORS, DeviceType, FrameType, State
 from pyplumio.exceptions import RequestError, UnknownDeviceError
-from pyplumio.filters import on_change
 from pyplumio.frames import Frame, Request, is_known_frame_type
 from pyplumio.helpers.event_manager import EventManager, event_listener
 from pyplumio.parameters import Numeric, Parameter
@@ -126,6 +127,13 @@ class Device(ABC, EventManager):
         await self.wait_until_done()
 
 
+class _FrameVersion(NamedTuple):
+    """Represents a frame version."""
+
+    version: int
+    updated_at: float
+
+
 class PhysicalDevice(Device, ABC):
     """Represents a physical device.
 
@@ -136,23 +144,24 @@ class PhysicalDevice(Device, ABC):
     __slots__ = ("_frame_versions",)
 
     address: ClassVar[int]
+    update_cooldowns: ClassVar[Mapping[int, timedelta]] = {}
 
-    _frame_versions: dict[int, int]
+    _frame_versions: dict[int, _FrameVersion]
 
     def __init__(self, write_queue: asyncio.Queue[Frame]) -> None:
         """Initialize a new physical device."""
         super().__init__(write_queue)
         self._frame_versions = {}
 
-    @event_listener(filter=on_change)
+    @event_listener
     async def on_event_frame_versions(self, versions: dict[int, int]) -> dict[int, int]:
         """Check frame versions and update outdated frames."""
-        _LOGGER.debug("Received frame version table")
         for frame_type, version in versions.items():
             if (
                 is_known_frame_type(frame_type)
                 and self.supports_frame_type(frame_type)
                 and not self.has_frame_version(frame_type, version)
+                and not self.update_on_cooldown(frame_type)
             ):
                 request_frame_type = (
                     FrameType.REQUEST_ECOMAX_PARAMETERS
@@ -160,7 +169,9 @@ class PhysicalDevice(Device, ABC):
                     else frame_type
                 )
                 await self._request_frame_version(request_frame_type, version)
-                self._frame_versions[frame_type] = version
+                self._frame_versions[frame_type] = _FrameVersion(
+                    version=version, updated_at=time.monotonic()
+                )
 
         return self.get_nowait(ATTR_FRAME_VERSIONS, {}) | versions
 
@@ -172,11 +183,21 @@ class PhysicalDevice(Device, ABC):
         request = await Request.create(frame_type, recipient=self.address)
         self.queue_send(request)
 
+    def update_on_cooldown(self, frame_type: FrameType | int) -> bool:
+        """Return True if frame update is on the cooldown."""
+        if (cooldown := self.update_cooldowns.get(frame_type)) is None:
+            return False
+
+        return frame_type in self._frame_versions and (
+            (time.monotonic() - self._frame_versions[frame_type].updated_at)
+            < cooldown.total_seconds()
+        )
+
     def has_frame_version(self, frame_type: FrameType | int, version: int) -> bool:
         """Return True if frame data is up to date, False otherwise."""
         return (
             frame_type in self._frame_versions
-            and self._frame_versions[frame_type] == version
+            and self._frame_versions[frame_type].version == version
         )
 
     def supports_frame_type(self, frame_type: int) -> bool:

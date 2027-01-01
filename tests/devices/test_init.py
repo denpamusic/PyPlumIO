@@ -3,15 +3,22 @@
 from __future__ import annotations
 
 import asyncio
+from datetime import timedelta
+import time
 from typing import Literal
 from unittest.mock import Mock, patch
 
 import pytest
 
 from pyplumio.const import ATTR_FRAME_ERRORS, DeviceType, FrameType
-from pyplumio.devices import Device, PhysicalDevice, device_handler, get_device_handler
+from pyplumio.devices import (
+    Device,
+    PhysicalDevice,
+    _FrameVersion,
+    device_handler,
+    get_device_handler,
+)
 from pyplumio.exceptions import FrameDataError, RequestError, UnknownDeviceError
-from pyplumio.filters import on_change
 from pyplumio.frames import Response
 from pyplumio.frames.messages import SensorDataMessage
 from pyplumio.parameters import Parameter
@@ -139,7 +146,73 @@ class TestPhysicalDevice:
         filter_func = getattr(
             PhysicalDevice.on_event_frame_versions, "_on_event_filter", None
         )
-        assert filter_func is on_change
+        assert filter_func is None
+
+    @patch("pyplumio.frames.Request.create", autospec=True)
+    @patch("asyncio.Queue.put_nowait")
+    async def test_frame_versions_event_listener_cooldown(
+        self,
+        mock_put_nowait,
+        mock_request_create,
+        physical_device: PhysicalDevice,
+    ) -> None:
+        """Test event listener for frame versions on cooldown."""
+        frame_type = FrameType.REQUEST_ALERTS
+
+        with patch.object(
+            DummyPhysicalDevice,
+            "update_cooldowns",
+            {frame_type: timedelta(seconds=30)},
+        ):
+            # The first version change is requested.
+            versions = await physical_device.on_event_frame_versions({frame_type: 1})
+            assert versions == {frame_type: 1}
+            mock_put_nowait.assert_called_once()
+
+            # A newer version within the cooldown does not trigger a request.
+            mock_put_nowait.reset_mock()
+            versions = await physical_device.on_event_frame_versions({frame_type: 2})
+            assert versions == {frame_type: 2}
+            mock_put_nowait.assert_not_called()
+
+            # Once the cooldown expires, the newer version is requested.
+            physical_device._frame_versions[frame_type] = _FrameVersion(
+                version=1, updated_at=time.monotonic() - 31
+            )
+            mock_put_nowait.reset_mock()
+            versions = await physical_device.on_event_frame_versions({frame_type: 2})
+            assert versions == {frame_type: 2}
+            mock_put_nowait.assert_called_once()
+
+    def test_update_on_cooldown(self, physical_device: PhysicalDevice) -> None:
+        """Test frame update cooldown checker."""
+        # No cooldown is configured for the dummy device.
+        assert physical_device.update_on_cooldown(FrameType.REQUEST_ALERTS) is False
+
+        with patch.object(
+            DummyPhysicalDevice,
+            "update_cooldowns",
+            {FrameType.REQUEST_ALERTS: timedelta(seconds=30)},
+        ):
+            # The frame type was never recorded.
+            assert physical_device.update_on_cooldown(FrameType.REQUEST_ALERTS) is False
+
+            # A frame without a configured cooldown is never on it.
+            assert (
+                physical_device.update_on_cooldown(FrameType.REQUEST_SCHEDULES) is False
+            )
+
+            # A recorded frame is on cooldown within the window.
+            physical_device._frame_versions[FrameType.REQUEST_ALERTS] = _FrameVersion(
+                version=1, updated_at=time.monotonic()
+            )
+            assert physical_device.update_on_cooldown(FrameType.REQUEST_ALERTS) is True
+
+            # The cooldown has expired.
+            physical_device._frame_versions[FrameType.REQUEST_ALERTS] = _FrameVersion(
+                version=1, updated_at=time.monotonic() - 31
+            )
+            assert physical_device.update_on_cooldown(FrameType.REQUEST_ALERTS) is False
 
     async def test_supports_frame_type(self, physical_device: PhysicalDevice) -> None:
         """Test frame support checker."""
