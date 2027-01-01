@@ -162,7 +162,7 @@ class TestPhysicalDevice:
         with patch.object(
             DummyPhysicalDevice,
             "update_cooldowns",
-            {frame_type: timedelta(seconds=60)},
+            {frame_type: timedelta(seconds=30)},
         ):
             # The first version change is requested.
             versions = await physical_device.on_event_frame_versions({frame_type: 1})
@@ -177,7 +177,7 @@ class TestPhysicalDevice:
 
             # Once the cooldown expires, the newer version is requested.
             physical_device._frame_versions[frame_type] = _FrameVersion(
-                version=1, updated_at=time.monotonic() - 61
+                version=1, updated_at=time.monotonic() - 31
             )
             mock_put_nowait.reset_mock()
             versions = await physical_device.on_event_frame_versions({frame_type: 2})
@@ -192,7 +192,7 @@ class TestPhysicalDevice:
         with patch.object(
             DummyPhysicalDevice,
             "update_cooldowns",
-            {FrameType.REQUEST_ALERTS: timedelta(seconds=60)},
+            {FrameType.REQUEST_ALERTS: timedelta(seconds=30)},
         ):
             # The frame type was never recorded.
             assert physical_device.update_on_cooldown(FrameType.REQUEST_ALERTS) is False
@@ -210,7 +210,7 @@ class TestPhysicalDevice:
 
             # The cooldown has expired.
             physical_device._frame_versions[FrameType.REQUEST_ALERTS] = _FrameVersion(
-                version=1, updated_at=time.monotonic() - 61
+                version=1, updated_at=time.monotonic() - 31
             )
             assert physical_device.update_on_cooldown(FrameType.REQUEST_ALERTS) is False
 

@@ -231,7 +231,7 @@ async def test_frame_versions_tracker_alerts_cooldown(
 
     # Once the cooldown expires, the newer version is requested.
     ecomax._frame_versions[FrameType.REQUEST_ALERTS] = _FrameVersion(
-        version=1, updated_at=time.monotonic() - 61
+        version=1, updated_at=time.monotonic() - 31
     )
     mock_put_nowait.reset_mock()
     sensor_data.data = _alerts_frame_data(3)
